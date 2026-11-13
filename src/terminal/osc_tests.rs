@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::terminal::Terminal;
+use crate::terminal::dcs::DCS_MAX;
+use crate::terminal::vt::OSC_MAX;
 
 /// Whether the build's OSC 52 policy lets a program write the clipboard (foot's
 /// `security.osc52`). A denied copy records no clipboard op, by design, so the
@@ -860,4 +862,47 @@ mod notify {
          s=system,silent,error,warn,warning,info,question\x1b\\"
         );
     }
+}
+
+#[test]
+fn osc99_never_ending_notification_is_cut_off() {
+    // The protocol accumulates chunks until an escape carries `d=1`, which a
+    // program need never send: unbounded, a title-at-a-time stream pins the
+    // heap. Past `NOTIFY_MAX` the notification is abandoned instead, and a
+    // `d=1` that follows finalises nothing rather than panicking.
+    let mut term = Terminal::new(4, 20);
+    let mut chunk = b"\x1b]99;i=1:d=0:p=title;".to_vec();
+    chunk.extend(std::iter::repeat_n(b'A', NOTIFY_MAX / 4));
+    chunk.extend_from_slice(b"\x1b\\");
+    for _ in 0..5 {
+        term.feed(&chunk);
+    }
+    assert!(
+        term.pending_notification.is_none(),
+        "an over-cap notification is dropped, not grown"
+    );
+    assert!(term.notification_ops.is_empty(), "nothing delivered");
+    // A lone `d=1` starts a fresh, empty notification: foot shows one for an
+    // empty `p=title` chunk, so this must neither panic nor resurrect the
+    // abandoned one.
+    term.feed(b"\x1b]99;i=1:d=1;\x1b\\");
+    assert_eq!(term.notification_ops.len(), 1);
+    assert!(term.pending_notification.is_none());
+}
+
+#[test]
+fn osc_and_dcs_payloads_are_capped() {
+    // Neither control string may grow without limit when never terminated:
+    // that is remote-triggerable heap growth. The lengths are read with the
+    // strings still open: terminating them would dispatch megabytes through
+    // `set_window_title`/`xtgettcap_reply`, which is not what this pins.
+    let mut term = Terminal::new(4, 20);
+    term.feed(b"\x1b]0;");
+    term.feed(&vec![b'A'; OSC_MAX + 1024]);
+    assert_eq!(term.vt.osc.len(), OSC_MAX);
+
+    let mut term = Terminal::new(4, 20);
+    term.feed(b"\x1bP+q");
+    term.feed(&vec![b'4'; 2 * 1024 * 1024]);
+    assert_eq!(term.vt.dcs.len(), DCS_MAX);
 }

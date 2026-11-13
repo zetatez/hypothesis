@@ -318,6 +318,17 @@ impl KittyBuilder {
         self.note.id.as_deref().map(str::as_bytes) == id
     }
 
+    /// Bytes buffered so far, so an OSC 99 that never ends can be cut off (see
+    /// `osc.rs` `NOTIFY_MAX`). Counts every accumulating field, including the raw
+    /// icon bytes a notification may otherwise carry onto the icon cache.
+    fn accumulated_bytes(&self) -> usize {
+        self.title.as_ref().map_or(0, String::len)
+            + self.body.as_ref().map_or(0, String::len)
+            + self.note.icon_data.len()
+            + self.note.category.as_ref().map_or(0, String::len)
+            + self.note.actions.iter().map(String::len).sum::<usize>()
+    }
+
     /// The cached-icon id plus a populating payload, if this notification carries
     /// one (foot updates the cache on `d=1` when `g=` is set together with a
     /// symbolic name or raw data). Consumed before [`finish`](Self::finish).

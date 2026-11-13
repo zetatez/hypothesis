@@ -659,8 +659,14 @@ impl Gfx {
         }
 
         let id = control.id.unwrap_or_else(|| {
-            self.next_id += 1;
-            self.next_id - 1
+            // Wrapping: a session that uploads ids for long enough must not
+            // panic in a debug build. 0 is "no id", so never hand it out.
+            let id = self.next_id.max(1);
+            self.next_id = id.wrapping_add(1);
+            if self.next_id == 0 {
+                self.next_id = 1;
+            }
+            id
         });
 
         // `t=f`/`t=t` carry a path whose contents replace the payload.
@@ -671,12 +677,11 @@ impl Gfx {
         };
         if matches!(control.medium, Some(b'f' | b't')) {
             let path = String::from_utf8_lossy(&data).into_owned();
-            if let Ok(contents) = std::fs::read(&path) {
-                data = contents;
-            } else {
+            let Some(contents) = read_transfer_file(&path) else {
                 self.reply(control, "ENOFILE");
                 return;
-            }
+            };
+            data = contents;
         }
 
         let format = control.format.unwrap_or(100);
@@ -1150,11 +1155,20 @@ fn decode_png(data: &[u8]) -> Option<(Vec<u8>, i32, i32)> {
         return None;
     }
     let size = reader.output_buffer_size()?;
+    let samples = info.color_type.samples();
+    // `normalize_to_color8` leaves at most four eight-bit samples per pixel, so a
+    // declared buffer larger than that allows is a malformed header asking for an
+    // allocation the image cannot justify.
+    if size > (width as usize) * (height as usize) * samples {
+        return None;
+    }
     let mut buf = vec![0u8; size];
     let frame = reader.next_frame(&mut buf).ok()?;
-    let samples = info.color_type.samples();
+    // A decoder must not hand back more bytes than it was given room for; clamp
+    // rather than trust it, since the loop below indexes without a check.
+    let filled = frame.buffer_size().min(buf.len());
     let mut pixels = Vec::with_capacity((width * height * 4) as usize);
-    for chunk in buf[..frame.buffer_size()].chunks_exact(samples) {
+    for chunk in buf[..filled].chunks_exact(samples) {
         match samples {
             4 => pixels.extend_from_slice(chunk),
             3 => {
@@ -1171,6 +1185,26 @@ fn decode_png(data: &[u8]) -> Option<(Vec<u8>, i32, i32)> {
     }
     pixels.truncate((width * height * 4) as usize);
     Some((pixels, width, height))
+}
+
+/// Read a `t=f`/`t=t` transfer file. The path comes from the program on the PTY,
+/// so only a regular file inside the upload cap is read: a device or FIFO would
+/// otherwise allocate without end or block the terminal forever.
+fn read_transfer_file(path: &str) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+
+    let file = std::fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_UPLOAD_BYTES as u64 {
+        return None;
+    }
+    // `metadata` is advisory: the file may grow before or during the read, so
+    // bound the read itself too.
+    let mut data = Vec::new();
+    file.take(MAX_UPLOAD_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    (data.len() <= MAX_UPLOAD_BYTES).then_some(data)
 }
 
 /// Decode a raw `f=24`/`f=32` payload into straight RGBA (`raw_to_rgba`).

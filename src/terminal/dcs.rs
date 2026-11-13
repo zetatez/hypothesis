@@ -37,6 +37,10 @@ pub enum DcsHandler {
 /// Largest DCS buffer kept for the next sequence. The value is the threshold
 /// `action_osc_end` applies to `vt.osc` (foot's 4096 in `vt.c`).
 const DCS_KEEP_MAX: usize = 4096;
+/// Most bytes one XTGETTCAP request may collect. foot grows this buffer
+/// unbounded (`xtgettcap_put`), so a program that never terminates the string
+/// could pin the heap; a real multi-capability probe is a few hundred bytes.
+pub(super) const DCS_MAX: usize = 1024 * 1024;
 
 impl Terminal {
     /// Begin a DCS passthrough. Mirrors foot's `dcs_hook`: pick the handler from
@@ -61,16 +65,16 @@ impl Terminal {
 
     /// Collect a DCS data byte for the DECRQSS / XTGETTCAP handlers; the
     /// synchronized-output handlers ignore it. foot uses a distinct put function
-    /// per handler: `xtgettcap_put` (dcs.c) grows the buffer unbounded, so a long
-    /// multi-cap `+ q a;b;c;...` request - e.g. tmux probing many terminfo caps in
-    /// one query - is collected in full; `decrqss_put` (dcs.c) hard-caps DECRQSS
-    /// at 2 bytes (its only valid queries are `r`, `m` and ` q`). ST/RS matches
-    /// both: XTGETTCAP grows unbounded, DECRQSS stops at 2 bytes. The buffer is
-    /// cleared per passthrough in `dcs_hook`/`dcs_unhook`, as in foot.
+    /// per handler: `decrqss_put` (dcs.c) hard-caps DECRQSS at 2 bytes (its only
+    /// valid queries are `r`, `m` and ` q`), while `xtgettcap_put` grows without
+    /// a bound so a long multi-cap `+ q a;b;c;...` request - e.g. tmux probing
+    /// many terminfo caps in one query - arrives whole. ST/RS keeps DECRQSS at 2
+    /// bytes and caps XTGETTCAP at [`DCS_MAX`]: a probe is far smaller, and an
+    /// unterminated one must not pin the heap. The buffer is cleared per
+    /// passthrough in `dcs_hook`/`dcs_unhook`, as in foot.
     pub(super) fn dcs_put(&mut self, c: u8) {
         match self.vt.dcs_handler {
-            // foot's xtgettcap_put: grow the buffer unbounded (no cap).
-            DcsHandler::XtGetTcap => self.vt.dcs.push(c),
+            DcsHandler::XtGetTcap if self.vt.dcs.len() < DCS_MAX => self.vt.dcs.push(c),
             // foot's decrqss_put hard-caps at 2 bytes (`if idx >= 2 return`), so a
             // request with trailing bytes is truncated to its first two: ` qX`
             // collapses to ` q` and still matches DECSCUSR, exactly as in foot.
@@ -354,18 +358,13 @@ fn hex_decode(s: &[u8]) -> Option<Vec<u8>> {
 
 /// Encode bytes as uppercase ASCII hex, matching foot's reply encoding.
 fn hex_encode(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(bytes.len() * 2);
     for &b in bytes {
-        out.push(
-            char::from_digit((b >> 4) as u32, 16)
-                .unwrap()
-                .to_ascii_uppercase(),
-        );
-        out.push(
-            char::from_digit((b & 0xf) as u32, 16)
-                .unwrap()
-                .to_ascii_uppercase(),
-        );
+        // Both nibbles are 0..=15 by construction, so a table index replaces the
+        // `unwrap` a `char::from_digit` call needed.
+        out.push(char::from(DIGITS[(b >> 4) as usize]));
+        out.push(char::from(DIGITS[(b & 0xf) as usize]));
     }
     out
 }

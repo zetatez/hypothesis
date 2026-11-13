@@ -197,6 +197,12 @@ impl Vt {
     }
 }
 
+/// Most bytes one OSC payload may collect. foot grows `vt.osc` without a bound
+/// (`osc_ensure_size`), which lets any program on the PTY - local or remote over
+/// SSH - pin the terminal's heap by never sending the terminator. Real payloads
+/// (a clipboard copy, a title, an OSC 99 icon) stay well under this.
+pub const OSC_MAX: usize = 8 * 1024 * 1024;
+
 impl Terminal {
     /// Read parameter `idx`, returning `default_value` when absent or zero.
     /// Mirrors `vt_param_get`.
@@ -332,9 +338,11 @@ impl Terminal {
     }
 
     fn action_osc_put(&mut self, c: u8) {
-        // NOTE: unbounded growth matches foot's `osc_ensure_size` (osc.c); a cap
-        // would diverge from foot, not fix a bug (same for XTGETTCAP, see `dcs_put`).
-        self.vt.osc.push(c);
+        // Bounded, unlike foot: bytes past `OSC_MAX` are dropped, so the payload
+        // then dispatches malformed instead of growing without limit.
+        if self.vt.osc.len() < OSC_MAX {
+            self.vt.osc.push(c);
+        }
     }
 
     fn action_osc_end(&mut self, bel: bool) {
@@ -385,6 +393,11 @@ impl Terminal {
 
     fn action_apc_end(&mut self) {
         self.apc_dispatch();
+        // A one-off large APC would otherwise pin its peak for the process
+        // lifetime, as `action_osc_end` avoids for `vt.osc`.
+        if self.vt.apc.capacity() >= OSC_MAX / 2 {
+            self.vt.apc = Vec::new();
+        }
     }
 
     fn action_utf8_print(&mut self, wc: u32) {

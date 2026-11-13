@@ -422,3 +422,92 @@ fn alpha_composites_rather_than_replaces() {
         "a fully transparent pixel is left"
     );
 }
+
+// --- hostile control values ---------------------------------------------
+
+#[test]
+fn extreme_cell_span_is_clamped_and_never_drawn() {
+    // `c=`/`r=`/`X=`/`Y=` are remote-chosen and feed `col * cell_width + x_off`
+    // and a `dest_w * dest_h * 4` scale buffer. Unclamped, the multiplication
+    // overflows `i32` (a debug-build panic) and the buffer is unbounded. The
+    // clamp must keep both out of reach: the placement is recorded, but a span
+    // whose scale buffer exceeds the pixel cap is skipped when drawing.
+    let mut term = term();
+    let mut payload =
+        b"Ga=T,f=32,s=1,v=1,i=1,c=2147483647,r=2147483647,X=2147483647,Y=-2147483648;".to_vec();
+    payload.extend_from_slice(&base64::encode(&[9u8, 9, 9, 9]));
+    apc(&mut term, &payload);
+    assert_eq!(term.gfx.placements.len(), 1);
+    assert_eq!(term.gfx.placements[0].cols, MAX_SPAN_CELLS);
+    assert_eq!(term.gfx.placements[0].rows, MAX_SPAN_CELLS);
+    let mut frame = vec![0u8; 20 * 12 * 4];
+    term.draw_graphics(&mut frame, 20, 12, 0, 0);
+    assert_eq!(frame, vec![0u8; 20 * 12 * 4], "nothing fits the pixel cap");
+}
+
+#[test]
+fn generated_image_id_wraps_instead_of_panicking() {
+    // A long-lived session hands out ids until the `u32` counter wraps; the
+    // increment must not overflow (debug panic), and 0 stays reserved ("no id").
+    let mut term = term();
+    term.gfx.next_id = u32::MAX;
+    let mut payload = b"Gf=32,s=1,v=1,a=t;".to_vec();
+    payload.extend_from_slice(&base64::encode(&[1u8, 2, 3, 4]));
+    apc(&mut term, &payload);
+    assert_eq!(term.gfx.images.len(), 1);
+    assert_eq!(term.gfx.images[0].id, u32::MAX);
+    assert_eq!(term.gfx.next_id, 1, "wrapped past 0, which means no id");
+}
+
+#[test]
+fn transfer_file_refuses_non_regular_files() {
+    // `t=f` names a path the program on the PTY chose. Reading a character
+    // device allocates without end, and a FIFO blocks the terminal; neither may
+    // be read, so both answer ENOFILE like a missing file.
+    for path in ["/dev/zero", "/dev/urandom", "/proc/self/mem", "/"] {
+        let mut term = term();
+        let mut payload = b"Gt=f,f=32,s=1,v=1,i=4,a=t;".to_vec();
+        payload.extend_from_slice(&base64::encode(path.as_bytes()));
+        term.reply.clear();
+        apc(&mut term, &payload);
+        assert_eq!(term.reply, b"\x1b_Gi=4;ENOFILE\x1b\\", "path {path}");
+        assert!(term.gfx.images.is_empty());
+    }
+}
+
+#[test]
+fn short_pixel_buffer_is_refused_not_indexed_out_of_bounds() {
+    // `scale_rgba` indexes `pixels[(sy + y) * width + sx + x]` with no bound
+    // check, so an image stored with fewer than `width * height * 4` bytes - a
+    // PNG whose frame data is short - would panic on the next draw. The
+    // invariant is enforced where the image enters the cache.
+    let mut gfx = Gfx::default();
+    assert!(
+        !gfx.store_image(1, vec![0u8; 4], 2, 2),
+        "4 bytes cannot fill a 2x2 RGBA image"
+    );
+    assert!(gfx.images.is_empty());
+}
+
+#[test]
+fn scaled_cache_budget_skips_oversized_resample() {
+    // `c=` picks the destination size, so one placement can ask for a resample
+    // larger than the whole scaled-cache budget. It is skipped (nothing scaled,
+    // frame untouched) rather than allocated.
+    let mut term = Terminal::new(4, 4);
+    term.set_cell_size(2048, 2048);
+    // A 1x1 image in 4x3 cells of 2048px resamples to 6144x6144: 151MB, over
+    // twice `MAX_SCALED_BYTES`, and 37.7M pixels, deliberately under
+    // `MAX_IMAGE_PIXELS` so the byte budget is what this exercises.
+    let mut payload = b"Ga=T,f=32,s=1,v=1,i=1,c=4,r=3;".to_vec();
+    payload.extend_from_slice(&base64::encode(&[9u8, 9, 9, 255]));
+    apc(&mut term, &payload);
+    assert_eq!(term.gfx.placements.len(), 1);
+    let mut frame = vec![0u8; 40 * 12 * 4];
+    term.draw_graphics(&mut frame, 40, 12, 0, 0);
+    assert_eq!(
+        term.gfx.placements[0].scaled.width, 0,
+        "over-budget resample is not built"
+    );
+    assert_eq!(frame, vec![0u8; 40 * 12 * 4]);
+}

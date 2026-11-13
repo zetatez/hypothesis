@@ -26,6 +26,12 @@ const OSC52: Osc52 = match crate::defaults::resolve().osc52 {
     None => Osc52::Enabled,
 };
 
+/// Most bytes one in-progress OSC 99 notification may hold. The protocol
+/// accumulates chunks until an escape carries `d=1`, which a program need never
+/// send, so without this any program on the PTY could pin the heap a title at a
+/// time. A real title/body/icon is far smaller.
+const NOTIFY_MAX: usize = 1024 * 1024;
+
 impl Terminal {
     /// Dispatch the OSC currently buffered in `vt.osc`. Mirrors `osc_dispatch`.
     pub(super) fn osc_dispatch(&mut self) {
@@ -494,6 +500,21 @@ impl Terminal {
             text_raw.to_vec()
         };
 
+        // Abandon a notification that this chunk would push past the cap rather
+        // than grow it: the bytes buffered so far are already lost to the user,
+        // and a half-received notification is worse than none.
+        // One chunk larger than the cap is refused before a builder exists, so a
+        // single oversized escape cannot start `pending_notification` either.
+        if chunk.len() > NOTIFY_MAX
+            || self
+                .pending_notification
+                .as_ref()
+                .is_some_and(|b| b.matches(id) && b.accumulated_bytes() + chunk.len() > NOTIFY_MAX)
+        {
+            self.pending_notification = None;
+            return;
+        }
+
         // Keep the in-progress notification only if this escape's id matches the
         // one being assembled; otherwise start over on this id (foot discards the
         // prior on id mismatch).
@@ -599,10 +620,13 @@ impl Terminal {
         }
 
         if done {
-            // Set unconditionally above and not cleared in between - this is the
-            // only place that clears it, and the payload merge holds a borrow of
-            // it throughout.
-            let mut builder = self.pending_notification.take().unwrap();
+            // A `d=1` that arrives before any chunk was buffered (a close/alive
+            // for an unknown id) has nothing to finalise. Every path that does
+            // buffer one sets it above, but `take` keeps this a remote-triggerable
+            // no-op rather than a panic.
+            let Some(mut builder) = self.pending_notification.take() else {
+                return;
+            };
             // Populate the icon cache before delivering (foot caches on `d=1`).
             if let Some(cache_op) = builder.take_icon_cache_update() {
                 self.notification_ops.push(cache_op);
