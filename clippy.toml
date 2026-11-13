@@ -1,0 +1,3 @@
+# Proper nouns and abbreviations `clippy::doc_markdown` would otherwise demand
+# backticks for. The ".." entry appends to clippy's built-in list.
+doc-valid-idents = ["ConEmu", "DnD", "FreeType", "HarfBuzz", "HiDPI", "XTerm", ".."]

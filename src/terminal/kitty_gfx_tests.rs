@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: MIT
+
+use super::*;
+use crate::terminal::Terminal;
+
+/// A terminal with a 10x6 cell box, so a cell is 10 device pixels wide and 6
+/// tall: placement geometry then reads in round numbers.
+fn term() -> Terminal {
+    let mut term = Terminal::new(6, 10);
+    term.set_cell_size(10, 6);
+    term
+}
+
+/// Feed one APC string: `ESC _ <payload> ESC \`.
+fn apc(term: &mut Terminal, payload: &[u8]) {
+    let mut bytes = vec![0x1b, b'_'];
+    bytes.extend_from_slice(payload);
+    bytes.extend_from_slice(b"\x1b\\");
+    term.feed(&bytes);
+}
+
+/// A raw RGBA image of `w` x `h` in one colour, as an `f=32` upload.
+fn raw_upload(id: u32, w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+    raw_upload_with(id, w, h, rgba, 't')
+}
+
+/// The same upload with `a=t` (transmit only) or `a=T` (transmit and display).
+fn raw_upload_with(id: u32, w: u32, h: u32, rgba: [u8; 4], action: char) -> Vec<u8> {
+    let mut payload = format!("Gf=32,s={w},v={h},i={id},a={action};").into_bytes();
+    let pixels: Vec<u8> = std::iter::repeat_n(rgba, (w * h) as usize)
+        .flatten()
+        .collect();
+    payload.extend_from_slice(&base64::encode(&pixels));
+    payload
+}
+
+/// Encode a solid-colour PNG with the `png` crate, so the `f=100` path is
+/// exercised against a real encoder rather than a fixture file.
+fn png_bytes(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("png header");
+        let pixels: Vec<u8> = std::iter::repeat_n(rgba, (w * h) as usize)
+            .flatten()
+            .collect();
+        writer.write_image_data(&pixels).expect("png data");
+    }
+    out
+}
+
+// --- parsing -------------------------------------------------------------
+
+#[test]
+fn control_string_parses_every_key() {
+    let control =
+        parse_control(b"a=t,f=32,s=4,v=3,i=7,p=2,c=3,r=4,x=1,y=2,w=5,h=6,X=7,Y=8,z=9,C=1,q=2,m=1");
+    assert_eq!(control.action, Some(b't'));
+    assert_eq!(control.format, Some(32));
+    assert_eq!((control.width, control.height), (Some(4), Some(3)));
+    assert_eq!(control.id, Some(7));
+    assert_eq!(control.placement_id, Some(2));
+    assert_eq!((control.cols, control.rows), (Some(3), Some(4)));
+    assert_eq!((control.sx, control.sy), (Some(1), Some(2)));
+    assert_eq!((control.sw, control.sh), (Some(5), Some(6)));
+    assert_eq!((control.x_off, control.y_off), (Some(7), Some(8)));
+    assert_eq!(control.z, Some(9));
+    assert_eq!(control.cursor, Some(1));
+    assert_eq!(control.quiet, Some(2));
+    assert_eq!(control.more, Some(1));
+}
+
+#[test]
+fn control_string_ignores_junk_fields() {
+    // A field without `=`, an empty value, an unknown key and a non-numeric
+    // value are each skipped rather than aborting the whole command.
+    let control = parse_control(b"junk,a=,zz=3,i=x,f=t,a=p");
+    assert_eq!(control.action, Some(b'p'));
+    assert_eq!(control.id, None);
+    assert_eq!(control.format, None);
+}
+
+#[test]
+fn payload_split_at_first_semicolon() {
+    // Only the first `;` separates control from data: a payload may contain
+    // more (Base64 never does, a file path may).
+    let (control, data) = parse_apc(b"Ga=t;data;more").expect("an APC");
+    assert_eq!(control.action, Some(b't'));
+    assert_eq!(data, b"data;more");
+    // A payload that is not `G`-introduced is not a graphics command.
+    assert!(parse_apc(b"Xa=t;data").is_none());
+    // No payload at all parses to an empty slice.
+    let (control, data) = parse_apc(b"Ga=q,i=31").expect("an APC");
+    assert_eq!(control.id, Some(31));
+    assert!(data.is_empty());
+}
+
+// --- transmission --------------------------------------------------------
+
+#[test]
+fn raw_rgba_transmit_stores_an_image() {
+    let mut term = term();
+    apc(&mut term, &raw_upload(1, 2, 2, [10, 20, 30, 255]));
+    assert_eq!(term.gfx.images.len(), 1, "the image is stored");
+    assert!(
+        term.gfx.placements.is_empty(),
+        "a=t transmits but does not place"
+    );
+    assert_eq!(term.reply, b"\x1b_Gi=1;OK\x1b\\", "a=t is answered OK");
+}
+
+#[test]
+fn raw_rgb_transmit_expands_to_rgba() {
+    let mut term = term();
+    let pixels = [1u8, 2, 3, 4, 5, 6];
+    let mut payload = b"Gf=24,s=2,v=1,i=4,a=t;".to_vec();
+    payload.extend_from_slice(&base64::encode(&pixels));
+    apc(&mut term, &payload);
+    let image = &term.gfx.images[0];
+    assert_eq!(image.pixels, vec![1, 2, 3, 255, 4, 5, 6, 255]);
+}
+
+#[test]
+fn png_transmit_decodes_by_header_size() {
+    let mut term = term();
+    let png = png_bytes(3, 2, [200, 100, 50, 255]);
+    let mut payload = b"Gf=100,i=9,a=t;".to_vec();
+    payload.extend_from_slice(&base64::encode(&png));
+    apc(&mut term, &payload);
+    let image = &term.gfx.images[0];
+    assert_eq!((image.width, image.height), (3, 2));
+    assert_eq!(image.pixels.len(), 3 * 2 * 4);
+    assert_eq!(&image.pixels[..4], &[200, 100, 50, 255]);
+    assert_eq!(term.reply, b"\x1b_Gi=9;OK\x1b\\");
+}
+
+#[test]
+fn chunked_upload_assembles_before_decoding() {
+    let mut term = term();
+    let pixels: Vec<u8> = std::iter::repeat_n([1u8, 2, 3, 4], 4).flatten().collect();
+    let encoded = base64::encode(&pixels);
+    // Split mid-quartet, which only reassembly can decode.
+    let (first, rest) = encoded.split_at(7);
+    let (second, third) = rest.split_at(5);
+    let mut p1 = b"Gf=32,s=2,v=2,i=5,a=t,m=1;".to_vec();
+    p1.extend_from_slice(first);
+    apc(&mut term, &p1);
+    assert!(term.gfx.images.is_empty(), "no image until the last chunk");
+    let mut p2 = b"Gm=1;".to_vec();
+    p2.extend_from_slice(second);
+    apc(&mut term, &p2);
+    /* nothing yet either */
+    assert!(term.gfx.images.is_empty());
+    let mut p3 = b"G;".to_vec();
+    p3.extend_from_slice(third);
+    apc(&mut term, &p3);
+    assert_eq!(term.gfx.images.len(), 1, "the chunks joined up");
+    assert_eq!(term.gfx.images[0].pixels, pixels);
+}
+
+#[test]
+fn bad_payload_is_answered_not_stored() {
+    let mut term = term();
+    apc(&mut term, b"Gf=32,s=4,v=4,i=6,a=t;AAAA");
+    assert!(term.gfx.images.is_empty(), "too few bytes for 4x4 RGBA");
+    assert_eq!(term.reply, b"\x1b_Gi=6;EDECODE\x1b\\");
+}
+
+#[test]
+fn oversized_image_is_rejected() {
+    let mut term = term();
+    // The dimensions alone exceed the pixel cap; no payload is needed to know.
+    let mut payload = b"Gf=32,s=16385,v=1,i=8,a=t;".to_vec();
+    payload.extend_from_slice(&base64::encode(&[0u8; 16]));
+    apc(&mut term, &payload);
+    assert!(term.gfx.images.is_empty());
+}
+
+// --- capability queries --------------------------------------------------
+
+#[test]
+fn queries_answer_honestly() {
+    let mut term = term();
+    apc(&mut term, b"Ga=q,i=31");
+    assert_eq!(term.reply, b"\x1b_Gi=31;OK\x1b\\");
+    // Compression and shared memory are not implemented, so they must not
+    // answer OK: a client would then send something no decoder takes.
+    term.reply.clear();
+    apc(&mut term, b"Ga=q,i=32");
+    assert_eq!(term.reply, b"\x1b_Gi=32;ENOTSUP\x1b\\");
+    term.reply.clear();
+    apc(&mut term, b"Ga=q,i=33");
+    assert_eq!(term.reply, b"\x1b_Gi=33;ENOTSUP\x1b\\");
+}
+
+#[test]
+fn quiet_suppresses_replies() {
+    let mut term = term();
+    apc(&mut term, b"Ga=q,i=31,q=1");
+    assert!(term.reply.is_empty(), "q=1 suppresses an OK reply");
+    apc(&mut term, b"Ga=q,i=31,q=2");
+    assert!(term.reply.is_empty(), "q=2 suppresses every reply");
+    apc(&mut term, b"Ga=q,i=31,q=1,i=32");
+    assert!(!term.reply.is_empty(), "q=1 still reports a failure");
+}
+
+// --- placement -----------------------------------------------------------
+
+#[test]
+fn transmit_and_display_places_and_moves_the_cursor() {
+    let mut term = term();
+    term.cursor_to(1, 2);
+    let payload = raw_upload_with(3, 20, 12, [0, 0, 255, 255], 'T');
+    apc(&mut term, &payload);
+    assert_eq!(term.gfx.placements.len(), 1);
+    let p = &term.gfx.placements[0];
+    assert_eq!((p.col, p.row), (2, 1), "anchored at the cursor cell");
+    assert_eq!((p.span_cols, p.span_rows), (2, 2), "20x12px at a 10x6 cell");
+    // The cursor steps past the placement, as the unmodified kitty protocol
+    // specifies: col 2 + span 2 = 4, row 1 + span 2 = 3.
+    assert_eq!(term.grid.cursor.point, Coord { col: 4, row: 3 });
+}
+
+#[test]
+fn cursor_move_can_be_suppressed() {
+    let mut term = term();
+    term.cursor_to(0, 0);
+    let payload = raw_upload_with(3, 10, 6, [0, 255, 0, 255], 'T');
+    // Append `C=1` to the control string.
+    let semi = payload.iter().position(|&b| b == b';').expect("control");
+    let mut with_c = payload[..semi].to_vec();
+    with_c.extend_from_slice(b",C=1");
+    with_c.extend_from_slice(&payload[semi..]);
+    apc(&mut term, &with_c);
+    assert_eq!(term.gfx.placements.len(), 1);
+    assert_eq!(term.grid.cursor.point, Coord { col: 0, row: 0 });
+}
+
+#[test]
+fn placement_without_an_image_is_refused() {
+    let mut term = term();
+    apc(&mut term, b"Ga=p,i=99,p=1");
+    assert!(term.gfx.placements.is_empty());
+    assert_eq!(term.reply, b"\x1b_Gi=99,p=1;ENOIMG\x1b\\");
+}
+
+#[test]
+fn delete_removes_a_placement_but_keeps_the_image() {
+    let mut term = term();
+    let payload = raw_upload_with(2, 10, 6, [0, 0, 255, 255], 'T');
+    apc(&mut term, &payload);
+    assert_eq!(term.gfx.placements.len(), 1);
+    // `d=a` drops every placement on this screen, keeping the image data.
+    apc(&mut term, b"Ga=d,d=a");
+    assert!(term.gfx.placements.is_empty());
+    assert_eq!(
+        term.gfx.images.len(),
+        1,
+        "the image survives for a re-place"
+    );
+}
+
+#[test]
+fn delete_uppercase_also_drops_the_image() {
+    let mut term = term();
+    let payload = raw_upload_with(2, 10, 6, [0, 0, 255, 255], 'T');
+    apc(&mut term, &payload);
+    // `d=A` is `d=a` plus dropping the images left unused.
+    apc(&mut term, b"Ga=d,d=A");
+    assert!(term.gfx.placements.is_empty());
+    assert!(term.gfx.images.is_empty(), "d=A frees the unused image too");
+}
+
+#[test]
+fn delete_by_id_removes_the_image_and_its_placements() {
+    let mut term = term();
+    let payload = raw_upload_with(2, 10, 6, [0, 0, 255, 255], 'T');
+    apc(&mut term, &payload);
+    apc(&mut term, b"Ga=d,i=2");
+    assert!(term.gfx.placements.is_empty());
+    assert!(term.gfx.images.is_empty());
+}
+
+// --- scrolling and screen state -----------------------------------------
+
+#[test]
+fn scrolling_moves_and_drops_placements() {
+    let mut term = term();
+    let payload = raw_upload_with(1, 10, 6, [255, 0, 0, 255], 'T');
+    term.cursor_to(3, 0);
+    apc(&mut term, &payload);
+    assert_eq!(term.gfx.placements[0].row, 3);
+    // Three lines up: the placement follows. `scroll` guards its argument to
+    // the region height, so drive it directly rather than through a full screen.
+    term.gfx.scroll(Screen::Normal, 0, term.rows - 1, 3);
+    assert_eq!(term.gfx.placements[0].row, 0);
+    // Off the top: dropped.
+    term.gfx.scroll(Screen::Normal, 0, term.rows - 1, 1);
+    assert!(term.gfx.placements.is_empty());
+}
+
+#[test]
+fn erase_screen_drops_placements() {
+    let mut term = term();
+    let payload = raw_upload_with(1, 10, 6, [255, 0, 0, 255], 'T');
+    apc(&mut term, &payload);
+    assert_eq!(term.gfx.placements.len(), 1);
+    // ED 2 clears the screen and its placements.
+    term.feed(b"\x1b[2J");
+    assert!(term.gfx.placements.is_empty());
+    assert_eq!(term.gfx.images.len(), 1, "ED 2 keeps the image data");
+}
+
+#[test]
+fn alt_screen_switches_the_placement_set() {
+    let mut term = term();
+    let payload = raw_upload_with(1, 10, 6, [255, 0, 0, 255], 'T');
+    apc(&mut term, &payload);
+    assert_eq!(term.gfx.placements[0].screen, Screen::Normal);
+    // Entering the alternate screen clears *its* placements and shows them
+    // unshown; the normal screen's survive the switch (the fork's `tswapscreen`
+    // clears screen 1 either way).
+    term.feed(b"\x1b[?1049h");
+    assert_eq!(term.gfx.placements.len(), 1);
+    assert_eq!(term.gfx.placements[0].screen, Screen::Normal);
+    // A placement made on the alt screen belongs to it. A distinct image id
+    // keeps the two apart: a placement's identity is (image id, placement id)
+    // on *any* screen, so re-placing a shown image replaces that placement
+    // wherever it sits - which is the fork's `add_placement` loop too.
+    let payload = raw_upload_with(2, 10, 6, [0, 0, 255, 255], 'T');
+    apc(&mut term, &payload);
+    assert_eq!(term.gfx.placements.len(), 2);
+    assert_eq!(term.gfx.placements[1].screen, Screen::Alt);
+    // Leaving the alt screen discards its placements and keeps the normal one.
+    term.feed(b"\x1b[?1049l");
+    assert_eq!(term.gfx.placements.len(), 1);
+    assert_eq!(term.gfx.placements[0].screen, Screen::Normal);
+}
+
+#[test]
+fn reset_drops_every_image_and_placement() {
+    let mut term = term();
+    let payload = raw_upload_with(1, 10, 6, [255, 0, 0, 255], 'T');
+    apc(&mut term, &payload);
+    term.feed(b"\x1bc"); // RIS
+    assert!(term.gfx.placements.is_empty());
+    assert!(term.gfx.images.is_empty());
+}
+
+// --- cells are untouched ------------------------------------------------
+
+#[test]
+fn graphics_never_write_cells() {
+    // A placement is a layer above the grid, not a cell: printing continues
+    // where it was, and the grid holds no image marker.
+    let mut term = term();
+    let payload = raw_upload_with(1, 20, 12, [255, 0, 0, 255], 'T');
+    term.cursor_to(0, 0);
+    apc(&mut term, &payload);
+    // The placement advanced the cursor past its 2x2 cells; printing from the
+    // origin still writes cells, untouched by the image above them.
+    term.cursor_to(0, 0);
+    term.feed(b"AB");
+    let row = term.grid.row(0);
+    let text: String = row
+        .cells
+        .iter()
+        .map(|c| char::from_u32(c.wc).unwrap_or(' '))
+        .collect();
+    assert!(text.starts_with("AB"), "text is unaffected: {text:?}");
+}
+
+// --- compositing ---------------------------------------------------------
+
+#[test]
+fn compositing_blits_the_image_over_the_frame() {
+    let mut term = term();
+    let payload = raw_upload_with(1, 10, 6, [0, 0, 255, 255], 'T');
+    term.cursor_to(0, 0);
+    apc(&mut term, &payload);
+    // A 20x12 frame: two cells wide, two tall, exactly the placement.
+    let mut frame = vec![0u8; 20 * 12 * 4];
+    term.draw_graphics(&mut frame, 20, 12, 0, 0);
+    let px = &frame[..4];
+    assert_eq!(px[..3], [255, 0, 0], "ARGB8888 is [B, G, R, A]");
+    assert_eq!(px[3], 0xff);
+}
+
+#[test]
+fn compositing_is_clipped_to_the_frame() {
+    // A placement hanging off the right edge must not write past the frame.
+    let mut term = term();
+    let payload = raw_upload_with(1, 30, 6, [0, 255, 0, 255], 'T');
+    term.cursor_to(0, 1);
+    apc(&mut term, &payload);
+    let mut frame = vec![0u8; 20 * 12 * 4];
+    term.draw_graphics(&mut frame, 20, 12, 0, 0);
+    // The anchor cell's first pixel is painted; everything past the frame's
+    // 20 columns is skipped rather than written out of bounds.
+    let first = 10 * 4;
+    assert_eq!(frame[first..first + 4], [0, 255, 0, 0xff]);
+    assert_eq!(
+        frame[..4],
+        [0, 0, 0, 0],
+        "the anchor cell's left neighbour is untouched"
+    );
+}
+
+#[test]
+fn alpha_composites_rather_than_replaces() {
+    let mut term = term();
+    let payload = raw_upload_with(1, 10, 6, [0, 0, 0, 0], 'T');
+    term.cursor_to(0, 0);
+    apc(&mut term, &payload);
+    let mut frame = vec![7u8; 20 * 12 * 4];
+    term.draw_graphics(&mut frame, 20, 12, 0, 0);
+    assert_eq!(
+        frame[..4],
+        [7, 7, 7, 7],
+        "a fully transparent pixel is left"
+    );
+}

@@ -1,0 +1,126 @@
+[workspace]
+members = ["crates/*"]
+
+# Shared by the local crates under `crates/`.
+[workspace.package]
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+repository = ""
+
+[package]
+name = "st-rs"
+version = "0.1.0"
+description = "A minimal terminal, written in Rust, targeting Wayland."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "st-rs"
+path = "src/main.rs"
+
+[dependencies]
+# Local crates (see `crates/`).
+argparse = { path = "crates/argparse" }
+base64 = { path = "crates/base64" }
+int_hasher = { path = "crates/int_hasher" }
+unicode_data = { path = "crates/unicode_data" }
+
+# Wayland compositor connection. 0.31.15 is the first release bundling a
+# wayland.xml with `wl_fixes` v2, needed for `ack_global_remove`.
+wayland-client = "0.31.15"
+# Protocol extensions: xdg-shell, cursor-shape & primary-selection.
+wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }
+# Font load + glyph raster + cluster shaping (similar to fcft/FreeType for C/C++).
+swash = "0.2"
+# POSIX syscalls with no safe-std equivalent: PTY, fork/exec, poll, timerfd, mmap.
+libc = "0.2"
+# Keymap compile + keycode -> keysym -> bytes (standard, used across most Waland apps).
+xkbcommon = "0.9"
+# Decode PNG payloads of the kitty graphics protocol (`f=100`), which the
+# protocol makes the one wire format every client may send.
+png = "0.18.1"
+
+# Backs the `fontconfig` feature: thin bindings to the system libfontconfig (C),
+# loaded at runtime (dlopen) so a missing library degrades to blank glyphs.
+[dependencies.fontconfig]
+version = "0.11"
+optional = true
+features = ["dlopen"]
+
+[features]
+default = ["fontconfig", "box-drawing"]
+
+# Draw the box-drawing, block, braille and "Symbols for Legacy Computing"
+# characters to fit the cell exactly, as foot does (`src/box_drawing.rs`, a port
+# of its rasterizer). Without it they come from the font, as foot draws them with
+# `box-drawings-uses-font-glyphs=yes`: lines can then overhang or fall short of
+# the cell, and a rule the program keeps rewriting is repainted whole.
+box-drawing = []
+
+# Pick fallback glyphs via the user's fontconfig setup (locale/style aware).
+# Without it, a built-in font-directory scan still finds a covering font for
+# missing glyphs - same coverage, just no fontconfig ranking and no dependency.
+fontconfig = ["dep:fontconfig"]
+
+# Clippy lint policy, shared by every crate in the workspace (each opts in with
+# `[lints] workspace = true`). Kept here rather than as `cargo clippy`
+# command-line flags so every invocation - the commit gate, a manual `cargo clippy` and
+# rust-analyzer - shares one configuration: flags on the command line are part
+# of clippy's compile fingerprint, so differing callers evicted each other's
+# cache, forcing a full recompile with no code changes. The groups are denied
+# (priority -1) so the named exclusions below override them; rustc's own
+# warnings are enforced by the pre-commit hook, which fails on any warning in
+# the test output, keeping plain dev builds lenient.
+[workspace.lints.clippy]
+# Default lint groups: correctness, style, complexity, and perf.
+all = { level = "deny", priority = -1 }
+# Opt into the stricter pedantic group.
+pedantic = { level = "deny", priority = -1 }
+# Opt into nursery (work-in-progress) lints.
+nursery = { level = "deny", priority = -1 }
+
+# Exclusions
+# ==========
+
+# Names like `frame_a`/`frame_b` read clearly in context.
+similar_names = "allow"
+# Geometry math reads best with x, y, w, h.
+many_single_char_names = "allow"
+# Coordinate math does deliberate u32-to-i32 casts.
+cast_possible_wrap = "allow"
+# Fixed-point math does deliberate narrowing casts.
+cast_possible_truncation = "allow"
+# By-ref Copy params are kept for external trait signatures.
+trivially_copy_pass_by_ref = "allow"
+# Dispatch and render functions are legitimately long.
+too_many_lines = "allow"
+# Geometry does deliberate signed/unsigned casts.
+cast_sign_loss = "allow"
+# Keep: pixel, scale, and channel values stay far below f32's 2^23 mantissa
+#       limit, so the flagged i32/u32-to-f32 casts are exact in practice.
+cast_precision_loss = "allow"
+# Exact float equality is used deliberately here.
+float_cmp = "allow"
+# Prefer `as` over `::from()` in numeric-heavy code.
+# Keep: resolving requires (widen -> compute -> narrow), allow overflow instead
+#       as in practice values should be in a range which doesn't overflow.
+cast_lossless = "allow"
+# Keep: the flagged fns take sets of independent, non-exclusive flags (window
+#       state, blink phases); clippy's two-variant-enum remedy doesn't fit,
+#       and a struct or bitflags param would only bloat call sites.
+fn_params_excessive_bools = "allow"
+# Keep: field names mirror their foot counterparts (porting IS the spec).
+struct_field_names = "allow"
+# Keep: these hold independent bool flags (render/protocol state, timer
+#       phases), not a state machine, so the two-variant-enum remedy doesn't
+#       fit.
+struct_excessive_bools = "allow"
+# Keep: fires on many trivial fns; `const` on public fns is an API commitment
+#       for no gain, since none are actually called in const contexts.
+missing_const_for_fn = "allow"
+
+[lints]
+workspace = true

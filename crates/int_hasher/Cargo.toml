@@ -1,0 +1,11 @@
+[package]
+name = "int_hasher"
+version = "0.1.0"
+description = "A fast, non-cryptographic hasher for keys made of integers."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

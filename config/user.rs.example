@@ -1,0 +1,443 @@
+// SPDX-License-Identifier: MIT
+
+// ST/RS compile-time config TEMPLATE. This file is not part of ST/RS's build
+// (only a copy you name `config/user.rs` is); a unit test `include!`s it to keep
+// it valid against the config schema.
+//
+// To customise the built-in defaults, copy this file to `config/user.rs`
+// (git-ignored) and edit that; `build.rs` `include!`s it and the compiler
+// type-checks every field (no config parser, no dependency). Rebuild
+// (`cargo build`) to apply. CLI args still override the matching fields
+// (-T title, -a app-id, -g/-W geometry, -f font, --foreground/--background,
+// -D working dir, -t TERM, -L login shell); run `st-rs --help` for the full set.
+//
+// The values below mirror ST/RS's built-in defaults (defined in `src`), shown
+// here as a complete, ready-to-edit reference. In your `config/user.rs` you may
+// keep only the fields you change and end with `..ConfigDefaults::none()`;
+// any `None` field keeps ST/RS's built-in default. (`config()` is a `const fn`,
+// so it's resolved at compile time and the bindings cost nothing at runtime.)
+
+// Terminal-local bindings are structured Rust (no string parser): a `Bind` is a
+// modifier set (`Mods`) plus an xkb keysym (`KEY_*`, named directly thanks to a
+// glob re-export). Combine modifiers with `.or(..)` (a `const fn`). Declare each
+// keyboard action's combo list as a `const` item like these - a `const` context
+// is what lets `.or(..)` build a `'static` slice (a bare `&[Bind { .. }]` inline
+// in `config()` only promotes to `'static` when its modifiers are plain consts
+// like `Mods::CTRL`, not `.or(..)` calls). These reproduce the built-in defaults.
+const COPY: &[Bind] = &[Bind {
+    mods: Mods::CTRL.or(Mods::SHIFT),
+    key: KEY_c,
+}];
+const PASTE: &[Bind] = &[Bind {
+    mods: Mods::CTRL.or(Mods::SHIFT),
+    key: KEY_v,
+}];
+const PASTE_PRIMARY: &[Bind] = &[
+    Bind {
+        mods: Mods::SHIFT,
+        key: KEY_Insert,
+    },
+    Bind {
+        mods: Mods::SHIFT,
+        key: KEY_KP_Insert,
+    },
+];
+const FONT_INCREASE: &[Bind] = &[
+    Bind {
+        mods: Mods::CTRL,
+        key: KEY_equal,
+    },
+    Bind {
+        mods: Mods::CTRL,
+        key: KEY_plus,
+    },
+    Bind {
+        mods: Mods::CTRL,
+        key: KEY_KP_Add,
+    },
+];
+const FONT_DECREASE: &[Bind] = &[
+    Bind {
+        mods: Mods::CTRL,
+        key: KEY_minus,
+    },
+    Bind {
+        mods: Mods::CTRL,
+        key: KEY_underscore,
+    },
+    Bind {
+        mods: Mods::CTRL,
+        key: KEY_KP_Subtract,
+    },
+];
+const FONT_RESET: &[Bind] = &[
+    Bind {
+        mods: Mods::CTRL,
+        key: KEY_0,
+    },
+    Bind {
+        mods: Mods::CTRL,
+        key: KEY_KP_0,
+    },
+];
+
+pub const fn config() -> ConfigDefaults {
+    ConfigDefaults {
+        // Window title (overridden by -T).
+        //
+        // Argument: --title
+        title: Some("st-rs"),
+        // Initial window size in pixels (overridden by -g / -W).
+        //
+        // Argument: --geometry
+        geometry: Some((700, 500)),
+
+        // Font list: the first entry is the primary font, the rest are fallback
+        // fonts, tried in order for glyphs the primary lacks (CJK, emoji,
+        // symbols) before the system-wide search. Each entry is a --font spec: a
+        // family name or a font-file path, with an optional `:size` (default
+        // 8pt; the primary's fixes the cell, every other entry renders at its
+        // own size inside it). `None` keeps the built-in probe order. Examples:
+        //   font: Some(&["Topaz NG Code:size=14"]),
+        //   font: Some(&["Topaz NG Code:size=14", "Noto Sans CJK JP", "Noto Color Emoji"]),
+        //   font: Some(&[":pixelsize=18"]),
+        //
+        // Argument: --font
+        font: None,
+
+        // Font lists for the bold / italic / bold-italic cells, each a list like
+        // `font` (styled primary + that style's own fallbacks). `None` derives
+        // the variant from `font` above; the geometry always follows `font`.
+        //   font_bold: Some(&["Topaz NG Code Bold"]),
+        //
+        // Argument: NONE
+        font_bold: None,
+        // Italic-cell font list (see the bold note above).
+        //
+        // Argument: NONE
+        font_italic: None,
+        // Bold-italic-cell font list (see the bold note above).
+        //
+        // Argument: NONE
+        font_bold_italic: None,
+
+        // Font-metric overrides, all in POINTS, resolved at the display scale as
+        // round(pt * scale * 96/72). `None` keeps the font-derived metric (no
+        // adjustment for spacing/offsets). `line_height` overrides the cell
+        // height, `letter_spacing` widens the cell, the letter-offsets shift the
+        // glyph within the cell, and the underline pair repositions/resizes the
+        // SGR underline. Example:
+        //   letter_spacing: Some(0.5),
+        //   line_height: Some(13.0),
+        //
+        // Argument: NONE
+        line_height: None,
+        // Extra cell width, in points.
+        //
+        // Argument: NONE
+        letter_spacing: None,
+        // Horizontal glyph shift within the cell, in points.
+        //
+        // Argument: NONE
+        horizontal_letter_offset: None,
+        // Vertical glyph shift within the cell, in points.
+        //
+        // Argument: NONE
+        vertical_letter_offset: None,
+        // SGR-underline vertical position, in points.
+        //
+        // Argument: NONE
+        underline_offset: None,
+        // SGR-underline thickness, in points.
+        //
+        // Argument: NONE
+        underline_thickness: None,
+        // SGR-strikeout thickness, in points. The line stays centred on the
+        // font's own strikeout as it grows.
+        //
+        // Argument: NONE
+        strikeout_thickness: None,
+
+        // Cursor metrics in points: beam width (default 1.5) and underline-cursor
+        // thickness (font-derived when `None`).
+        //
+        // Argument: NONE
+        beam_thickness: Some(1.5),
+        // Underline-cursor thickness, in points (font-derived when `None`).
+        //
+        // Argument: NONE
+        cursor_underline_thickness: None,
+
+        // Font-size zoom step in points (Ctrl+=/-). `None` keeps the built-in
+        // default (0.5).
+        //
+        // Argument: NONE
+        font_size_adjustment: Some(0.5),
+
+        // Threads painting the grid's rows. `None` keeps the built-in default,
+        // one per online CPU; `Some(0)` paints on the main thread instead.
+        //
+        // Argument: NONE
+        render_workers: None,
+
+        // Thickness of a light box-drawing line, in points, scaled by the cell
+        // size. `None` keeps the built-in default (0.04).
+        //
+        // Argument: NONE
+        box_drawing_base_thickness: Some(0.04),
+
+        // Draw the shade characters as solid blocks of a lightened foreground
+        // rather than as checker patterns. `None` keeps the built-in default
+        // (on).
+        //
+        // Argument: NONE
+        box_drawing_solid_shades: Some(true),
+
+        // Default text colour (0xRRGGBB).
+        //
+        // Argument: --foreground
+        foreground: Some(0xdc_dc_dc),
+        // Default background colour (0xRRGGBB).
+        //
+        // Argument: --background
+        background: Some(0x00_00_00),
+
+        // Cursor and selection colours. `None` = ST/RS's reverse-video default.
+        // `cursor` is the block-fill colour (also OSC 12); `cursor_text` is the
+        // glyph under it, `None` for reverse.
+        //
+        // Argument: NONE
+        cursor: None,
+        // Glyph colour under the block cursor; `None` = reverse video.
+        //
+        // Argument: NONE
+        cursor_text: None,
+        // Selected-text foreground; `None` = reverse video.
+        //
+        // Argument: NONE
+        selection_fg: None,
+        // Selected-text background; `None` = reverse video.
+        //
+        // Argument: NONE
+        selection_bg: None,
+
+        // Brighten bold text. Off by default. `Palette` remaps a bold ANSI 0-7
+        // cell to its bright 8-15 colour; `Brighten` blends the colour toward
+        // white by `bold_in_bright_amount` (default 1.3). `None` keeps the
+        // built-in default (off).
+        //   bold_in_bright: Some(BoldInBright::Palette),
+        //
+        // Argument: NONE
+        bold_in_bright: Some(BoldInBright::Off),
+        // Blend factor for `Brighten` (default 1.3).
+        //
+        // Argument: NONE
+        bold_in_bright_amount: Some(1.3),
+
+        // The 16 ANSI colours: 0-7 normal, 8-15 bright.
+        // All-or-nothing: set the whole palette, or `None` to keep the built-in.
+        //
+        // Argument: NONE
+        ansi_colors: Some([
+            0x22_22_22, // black.
+            0xff_00_00, // red.
+            0x00_c4_00, // green.
+            0xff_ff_00, // yellow.
+            0x30_30_ff, // blue.
+            0xff_00_ff, // magenta.
+            0x00_ff_ff, // cyan.
+            0xcc_cc_cc, // white.
+            0x66_66_66, // bright black.
+            0xff_aa_aa, // bright red.
+            0xaa_ff_aa, // bright green.
+            0xff_ff_aa, // bright yellow.
+            0xaa_aa_ff, // bright blue.
+            0xff_aa_ff, // bright magenta.
+            0xaa_ff_ff, // bright cyan.
+            0xff_ff_ff, // bright white.
+        ]),
+
+        // Per-index palette overrides, any index 0-255. Applied after
+        // `ansi_colors`, so they win - the way to retheme
+        // individual extended (16-255) colours the cube/ramp otherwise fixes.
+        // `None` overrides nothing. Example:
+        //   palette_overrides: Some(&[(16, 0x1c_1c_1c), (231, 0xf0_f0_f0)]),
+        //
+        // Argument: NONE
+        palette_overrides: None,
+
+        // Keyboard actions: each is a list of accepted combos (see the `const`
+        // items above). `None` keeps the built-in default; an empty list
+        // `Some(&[])` disables the action.
+        //
+        // Copy the selection to the clipboard.
+        //
+        // Argument: NONE
+        copy: Some(COPY),
+        // Paste from the clipboard.
+        //
+        // Argument: NONE
+        paste: Some(PASTE),
+        // Paste from the primary selection.
+        //
+        // Argument: NONE
+        paste_primary: Some(PASTE_PRIMARY),
+        // Increase the font size by one step.
+        //
+        // Argument: NONE
+        font_increase: Some(FONT_INCREASE),
+        // Decrease the font size by one step.
+        //
+        // Argument: NONE
+        font_decrease: Some(FONT_DECREASE),
+        // Reset the font size to the configured default.
+        //
+        // Argument: NONE
+        font_reset: Some(FONT_RESET),
+
+        // Mouse modifiers, single `Mods` each (`Mods::NONE` = no modifier).
+        //
+        // Hold while left-dragging for a rectangular (block) selection.
+        //
+        // Argument: NONE
+        block_select_mod: Some(Mods::CTRL),
+        // Hold and left-click an OSC-8 hyperlink to open it.
+        //
+        // Argument: NONE
+        open_url_mod: Some(Mods::CTRL),
+        // Hold to force local selection/paste even when the program has grabbed
+        // the mouse.
+        //
+        // Argument: NONE
+        mouse_override_mod: Some(Mods::SHIFT),
+
+        // Mouse multi-click timeout, in milliseconds. The default is 300 ms;
+        // `None` keeps that default.
+        //
+        // Argument: NONE
+        multi_click_ms: Some(300),
+
+        // Visual bell: flash the screen for 100 ms on BEL. Off by default; set
+        // `Some(true)` to enable. `None` keeps the built-in default (off).
+        //
+        // Argument: NONE
+        visual_bell: Some(false),
+
+        // Urgency hint: on BEL, ask the compositor to demand attention (usually a
+        // taskbar highlight), but only while the window is unfocused. Off by
+        // default; set `Some(true)` to enable. Needs a compositor implementing
+        // xdg-activation; where that is missing the hint is silently dropped.
+        //
+        // Argument: NONE
+        bell_urgent: Some(false),
+
+        // Raise a desktop notification on BEL, reading "Bell" / "Bell in
+        // terminal". Suppressed while the window is focused. Off by default; set
+        // `Some(true)` to enable. Needs a `notify-send` on PATH.
+        //
+        // Argument: NONE
+        bell_notify: Some(false),
+
+        // Underline OSC-8 hyperlinks. `Some(true)` always underlines them. The
+        // default does not - ST/RS has no URL mode - but links stay clickable via
+        // the open-url modifier. `None` keeps the built-in default (off).
+        //
+        // Argument: NONE
+        osc8_underline: Some(false),
+
+        // OSC-8 hyperlink underline style and colour, used only when a link is
+        // underlined (above). The style reuses the SGR underline styles;
+        // `UnderlineStyle::None` draws no link underline. `None` keeps the
+        // built-in defaults (dotted, palette colour 3).
+        //   url_style: Some(UnderlineStyle::Single),
+        //   url_color: Some(0x8b_e9_fd),
+        //
+        // Argument: NONE
+        url_style: Some(UnderlineStyle::Dotted),
+        // OSC-8 hyperlink underline colour (0xRRGGBB); `None` = palette colour 3.
+        //
+        // Argument: NONE
+        url_color: None,
+
+        // Cursor shape: block (the default), underline, beam, or hollow (an
+        // outline, like the unfocused cursor). A program can still change it at
+        // run-time via DECSCUSR (`CSI Ps SP q`), except a hollow shape is kept
+        // across a block request.
+        //   cursor_style: Some(CursorStyle::Hollow),
+        //
+        // Argument: NONE
+        cursor_style: Some(CursorStyle::Block),
+
+        // Cursor blink: whether it blinks by default (off) and the half-period in
+        // milliseconds (500), independent of the text-blink rate. A program can
+        // still toggle blink via DECSET 12 / DECSCUSR. `None` keeps the built-in
+        // defaults.
+        //
+        // Argument: NONE
+        cursor_blink: Some(false),
+        // Cursor blink half-period, in milliseconds (default 500).
+        //
+        // Argument: NONE
+        cursor_blink_rate_ms: Some(500),
+
+        // Start the shell as a login shell: prepend `-` to its arg0, so it
+        // sources the login profile (/etc/profile, ~/.profile, ...). Off by
+        // default; the `-L`/`--login-shell` CLI flag also turns it on. `None`
+        // keeps the built-in default (off).
+        //
+        // Argument: --login-shell
+        login_shell: Some(false),
+
+        // Double-click word-selection delimiters. A word is a run of printable
+        // scalars with none of these in it; `:` here splits `host:port` while
+        // `/` `.` `-` stay in the word (paths/URLs). The default includes the
+        // U+2502 box-drawing bar. `None` keeps it.
+        //
+        // Argument: NONE
+        word_delimiters: Some(",\u{2502}`|:\"'()[]{}<>"),
+
+        // Visual-bell flash colour (0xRRGGBB) and 16-bit opacity (0x7fff is
+        // ~50%). Only used when `visual_bell` is on. `None` keeps the built-in
+        // warm-yellow default.
+        //
+        // Argument: NONE
+        flash_color: Some(0x7f_7f_00),
+        // Flash opacity, 16-bit: 0x0000 (transparent) to 0xffff (opaque);
+        // 0x7fff is ~50%.
+        //
+        // Argument: NONE
+        flash_alpha: Some(0x7fff),
+
+        // Lock the window title: once set, ignore a program's OSC 0/2 title
+        // changes, so a `-T` title stays put. Off by default. `None` keeps the
+        // built-in default (off).
+        //
+        // Argument: NONE
+        locked_title: Some(false),
+
+        // Extra environment variables for the child shell, applied last so they
+        // override the inherited environment.
+        // `None` adds none. Example:
+        //   environment: Some(&[("LANG", "en_US.UTF-8"), ("PAGER", "less")]),
+        //
+        // Argument: NONE
+        environment: None,
+
+        // OSC 52 clipboard-access policy: whether a program on the PTY may set
+        // (copy) and/or query (paste) the system clipboard. The default allows
+        // both; restrict it to guard against a remote or untrusted program
+        // clobbering or reading the clipboard.
+        //   osc52: Some(Osc52::Disabled),     // no program access.
+        //   osc52: Some(Osc52::CopyEnabled),  // copy only, no paste.
+        //
+        // Argument: NONE
+        osc52: Some(Osc52::Enabled),
+
+        // Which selection a completed mouse drag is copied to: None, Primary,
+        // Clipboard or Both. The Ctrl+Shift+C copy binding always targets the
+        // clipboard regardless. `None` keeps the built-in default (Primary).
+        //
+        // Argument: NONE
+        selection_target: Some(SelectionTarget::Primary),
+    }
+}

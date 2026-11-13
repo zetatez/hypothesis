@@ -1,0 +1,7 @@
+# Build artifacts (`cargo build` / `cargo test`).
+/target
+
+# Local build-time configuration: the user's own overrides, copied from
+# `config/user.rs.example` (see `build.rs`), and the Makefile's `.env`.
+/config/user.rs
+/.env
