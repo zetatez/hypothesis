@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
 use crate::terminal::Terminal;
 use crate::terminal::dcs::DCS_MAX;

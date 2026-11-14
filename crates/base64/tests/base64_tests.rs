@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use base64::{decode, encode};
 
 #[test]

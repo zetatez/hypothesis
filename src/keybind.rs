@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Configurable terminal-local key/mouse bindings.
 //!
 //! ST/RS's app-level shortcuts (copy, paste, paste-primary, font zoom in/out/

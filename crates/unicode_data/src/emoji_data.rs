@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Emoji properties, transcribed from fcft.
 //!
 //! [`lookup`] answers whether a code point is an emoji at all and, if so, which

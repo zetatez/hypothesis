@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! The render threads: foot's `term->render.workers`.
 //!
 //! foot paints the dirty rows of a frame on a pool of worker threads. Its

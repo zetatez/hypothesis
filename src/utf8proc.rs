@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Bindings to libutf8proc, the C library foot uses for UAX #29 grapheme
 //! cluster boundaries and for code-point widths (foot's `c32width`). It is linked
 //! via `build.rs`, which also checks the dev library is present and emits an

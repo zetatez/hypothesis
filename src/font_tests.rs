@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
 
 /// A `Font` over one loaded family with no fallback tail, as [`Font::load`]

@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Wayland window + the main event loop.
 //!
 //! Ties together the Wayland surface (`wayland.c`/`shm.c` in foot), the

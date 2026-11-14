@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
 
 /// The ranges must be sorted and non-overlapping, and every range must carry at

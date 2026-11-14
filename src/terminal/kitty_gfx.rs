@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Kitty graphics protocol: `ESC _ G <control> ; <payload> ESC \`.
 //!
 //! Ported from the user's `suckless-st` fork (`kittygfx.c`), which implements the

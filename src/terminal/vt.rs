@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! The VT escape/control-sequence parser.
 //!
 //! A direct port of foot's `vt.c`, which implements the DEC ANSI parser state

@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! URI parsing, the part of foot's `uri.c` ST/RS reads: scheme, host and the
 //! percent-decoded path, with the `file://` localhost test the callers share
 //! (a pasted `text/uri-list`, the `-D` working directory).

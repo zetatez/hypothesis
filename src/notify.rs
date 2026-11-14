@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Desktop-notification plumbing: the supervised `notify-send` helper and the
 //! pieces around it that need nothing from the window.
 //!

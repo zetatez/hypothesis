@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Monospace font loading and glyph rasterization, via `swash`.
 //!
 //! ST/RS replaces foot's fcft+pixman with `swash` (pure Rust). This module

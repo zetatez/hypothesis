@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
 
 /// The table must be sorted by `(base, comb)` - the binary search is wrong

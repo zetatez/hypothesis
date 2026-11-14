@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! OSC (Operating System Command) dispatch.
 //!
 //! Ported from foot's `osc.c`, trimmed to the commands in ST/RS's scope:

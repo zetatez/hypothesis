@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Headless-compositor lifecycle tests. These spawn an isolated headless sway
 //! (never the live session) and drive the real binary against it.
 //!

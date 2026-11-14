@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Text selection: track a pointer-drag range over the grid and extract its
 //! text. Ported from foot's `selection.c` (`selection_start/update`,
 //! `foreach_selected_normal`) and `extract.c` (`extract_one`), trimmed to

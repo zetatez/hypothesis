@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! fontconfig's emoji orthography, vendored from `fc-lang/und_zsye.orth`.
 //!
 //! fontconfig grants a font the `und-zsye` language - the "this is an emoji

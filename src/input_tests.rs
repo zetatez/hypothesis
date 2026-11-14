@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
 
 /// Collect a key sequence into a `Vec` for byte-exact assertions.

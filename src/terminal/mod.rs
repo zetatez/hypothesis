@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Terminal core: the cell grid plus the action functions the VT parser drives.
 //!
 //! Ported from foot's `terminal.c` (the `term_*` grid actions) and `terminal.h`

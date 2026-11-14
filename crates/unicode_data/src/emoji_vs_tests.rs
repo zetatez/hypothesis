@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
 
 /// The table must be sorted and non-overlapping, and every entry must flag at

@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! A cheap hasher for maps whose keys are made of integers.
 //!
 //! `HashMap`'s default `RandomState` is `SipHash`-1-3, which resists keys

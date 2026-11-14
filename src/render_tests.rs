@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
 use crate::font::{CellMetrics, Decorations};
 use crate::region::{CoalesceScratch, coalesce_rects};

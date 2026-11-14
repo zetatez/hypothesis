@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Emoji variation-sequence bases, transcribed from foot.
 //!
 //! Some code points can be followed by U+FE0E (VS-15, text presentation) or

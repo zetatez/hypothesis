@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! The cell grid.
 //!
 //! Ported from foot's `grid.c`/`grid.h`. The ring is a power-of-two array

@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use int_hasher::BuildIntHasher;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash};

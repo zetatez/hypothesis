@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Command line argument parsing.
 //!
 //! ST/RS takes no configuration files; every option is passed as an argument.

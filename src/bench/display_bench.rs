@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Display benchmarks: what a frame costs to compose, measured without a
 //! compositor.
 //!

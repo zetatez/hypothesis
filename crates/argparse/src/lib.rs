@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! A small command-line argument parser, modeled on Python's `argparse`.
 //!
 //! Each argument is matched by its flag (or its position) and hands its values

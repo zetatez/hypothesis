@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Canonical pre-composition of a base character and a combining mark,
 //! transcribed from fcft.
 //!

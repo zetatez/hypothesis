@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Cell, attribute and cursor types.
 //!
 //! Ported from foot's `terminal.h` (`struct attributes`, `struct cell`,

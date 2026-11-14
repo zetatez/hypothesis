@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! CSI (Control Sequence Introducer) dispatch.
 //!
 //! Ported from foot's `csi.c` - the `csi_dispatch` switch and `csi_sgr`.

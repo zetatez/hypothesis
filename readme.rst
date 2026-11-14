@@ -70,6 +70,24 @@ is skipped; 24-bit colour still works inside tmux regardless, because ST-RS also
 answers tmux's capability probes directly over the terminal (XTGETTCAP).
 
 
+Make Targets
+============
+
+``make help`` lists every target. The ones used day to day:
+
+.. code-block:: sh
+
+   make                    # release build, written to target/release/st-rs
+   make DEBUG=1            # debug build, written to target/debug/st-rs
+   make test               # cargo test --workspace
+   make test_all           # the tests plus every check below
+   make check_all          # formatting, clippy, ASCII, docs width, features
+   make LOCKED=1 test      # fail rather than update a stale Cargo.lock
+
+``make -j`` runs the checks concurrently; every ``cargo`` invocation shares one
+target directory, so a parallel run builds each configuration once.
+
+
 Usage
 =====
 

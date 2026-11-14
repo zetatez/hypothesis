@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
 use std::ffi::OsStr;
 use std::process::Command;

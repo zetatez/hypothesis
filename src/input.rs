@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Keyboard input: translate key events into the bytes a terminal sends.
 //!
 //! Uses the `xkbcommon` crate (libxkbcommon) to compile the compositor's keymap

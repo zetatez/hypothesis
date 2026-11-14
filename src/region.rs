@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Rectangle regions: the damage box and the algebra over sets of them.
 //!
 //! foot gets this from pixman - it accumulates per-cell and scroll damage into a

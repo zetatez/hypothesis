@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! RFC 4648 Base64, standard alphabet (section 4), with `=` padding.
 //!
 //! [`encode_into`] appends to a caller's buffer, so a stream can be encoded a

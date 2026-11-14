@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! ST/RS - a minimal Wayland terminal in pure Rust.
 //!
 //! Parses command line arguments (`args`) and hands off to `window::run`,

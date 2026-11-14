@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! foot's font-aware half of combining-mark pre-composition.
 //!
 //! foot pre-composes a base character and a combining mark via fcft's

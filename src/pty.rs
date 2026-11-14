@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Pseudo-terminal: spawn `$SHELL` (or a command-line command) on a PTY.
 //!
 //! Mirrors the role of foot's `slave.c`/`spawn.c`. Uses `libc::openpty` +

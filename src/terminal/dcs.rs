@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! DCS (Device Control String) dispatch.
 //!
 //! Ported from foot's `dcs.c`, trimmed to ST/RS's scope: synchronized output

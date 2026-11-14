@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
 
 /// A mouse event at cell (`row`, `col`) with no pixel offset or modifiers.

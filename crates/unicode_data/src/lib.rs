@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Unicode data tables, each a complete transcription of a table foot or fcft
 //! generates from the Unicode data files:
 //!

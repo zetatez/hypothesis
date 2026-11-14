@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 //! Build script: wire up an optional compile-time config override.
 //!
 //! ST/RS's defaults live in the source (`Args::default`, `Palette::default`).

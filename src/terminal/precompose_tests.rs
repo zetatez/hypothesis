@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
 
 // foot's font-aware decision (terminal.c): keep the pre-composed form only when
