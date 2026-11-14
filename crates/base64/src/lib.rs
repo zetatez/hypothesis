@@ -49,11 +49,13 @@ pub fn encode(data: &[u8]) -> Vec<u8> {
 /// - ASCII whitespace is skipped anywhere, so a payload hard-wrapped across lines
 ///   decodes. Every other rule counts only the *significant* (non-whitespace)
 ///   characters.
-/// - The significant characters must be quartet-aligned: unpadded input is
-///   rejected.
+/// - The significant characters are normally quartet-aligned, but a final
+///   two- or three-character *unpadded* tail is accepted: the kitty graphics
+///   protocol (and its clients, such as `kitten icat`) omit `=` padding. A
+///   one-character tail cannot encode a byte and is rejected.
 /// - `=` may appear only in the c/d slots of the final quartet, and no
 ///   significant character may follow it.
-/// - A padded tail whose discarded low bits are nonzero (`AB==`) is rejected
+/// - A tail whose discarded low bits are nonzero (`AB==`, `AB`) is rejected
 ///   rather than masked away. RFC 4648 section 3.5 allows a decoder to reject
 ///   such non-canonical padding, and a conforming encoder never emits it.
 #[must_use]
@@ -104,9 +106,15 @@ pub fn decode(data: &[u8]) -> Option<Vec<u8>> {
             bits = 0;
         }
     }
-    // Must end on a quartet boundary: a complete quartet (pos == 0) or a padded
-    // tail that filled all four slots (pos == 4).
-    if pos != 0 && pos != 4 {
+    // End on a quartet boundary (pos == 0, after the last complete quartet) or a
+    // final unpadded tail of two or three characters (pos == 2 or 3); a padded
+    // tail filled its quartet (pos == 4). One character cannot carry a whole
+    // byte.
+    if pos == 1 || pos > 4 {
+        return None;
+    }
+    // The sub-byte bits the tail discards must be zero, as for a padded tail.
+    if acc & ((1 << bits) - 1) != 0 {
         return None;
     }
     Some(out)

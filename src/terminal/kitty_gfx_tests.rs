@@ -135,6 +135,29 @@ fn png_transmit_decodes_by_header_size() {
 }
 
 #[test]
+fn file_transfer_accepts_an_unpadded_base64_path() {
+    // `kitten icat` sends a `t=f` path as base64 *without* `=` padding; a strict
+    // quartet-aligned decoder rejects it and the image never loads.
+    let mut term = term();
+    let path = std::env::temp_dir().join(format!("hypothesis-gfx-{}.png", std::process::id()));
+    let png = png_bytes(2, 1, [10, 20, 30, 255]);
+    std::fs::write(&path, &png).expect("write image");
+    let encoded = base64::encode(path.to_str().expect("utf-8 path").as_bytes());
+    let unpadded: Vec<u8> = encoded.iter().copied().take_while(|&b| b != b'=').collect();
+    assert!(unpadded.len() < encoded.len(), "the path needed padding");
+    let mut payload = b"Gt=f,f=100,a=T;".to_vec();
+    payload.extend_from_slice(&unpadded);
+    apc(&mut term, &payload);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(term.gfx.images.len(), 1, "the file was decoded");
+    assert_eq!(term.gfx.placements.len(), 1, "and placed");
+    assert_eq!(
+        term.gfx.images[0].pixels,
+        vec![10, 20, 30, 255, 10, 20, 30, 255]
+    );
+}
+
+#[test]
 fn chunked_upload_assembles_before_decoding() {
     let mut term = term();
     let pixels: Vec<u8> = std::iter::repeat_n([1u8, 2, 3, 4], 4).flatten().collect();
