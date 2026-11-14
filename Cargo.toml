@@ -54,7 +54,7 @@ features = ["dlopen"]
 default = ["fontconfig", "box-drawing"]
 
 # Draw the box-drawing, block, braille and "Symbols for Legacy Computing"
-# characters to fit the cell exactly, as foot does (`src/box_drawing.rs`, a port
+# characters to fit the cell exactly, as foot does (`src/box_drawing/`, a port
 # of its rasterizer). Without it they come from the font, as foot draws them with
 # `box-drawings-uses-font-glyphs=yes`: lines can then overhang or fall short of
 # the cell, and a rule the program keeps rewriting is repainted whole.

@@ -1,6 +1,8 @@
-// SPDX-License-Identifier: MIT
-
 use super::*;
+// The per-code-point routines and their matrix constants live in the sibling
+// `glyphs` module; the tests drive them through `glyph` and inspect them by name.
+use super::glyphs::*;
+use crate::font::{CellMetrics, Glyph};
 
 /// A cell box for the tests: `width` by `height`, the baseline a quarter of
 /// the way up from the bottom, no letter offset.

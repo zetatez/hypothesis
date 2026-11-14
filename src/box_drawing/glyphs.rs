@@ -1,327 +1,20 @@
-// SPDX-License-Identifier: MIT
-
-//! Cell-exact glyphs for the box-drawing and block-element code points, braille,
-//! and the sextants, wedges and octants of "Symbols for Legacy Computing", drawn
-//! here rather than taken from the font: a port of foot's `box-drawing.c`
-//! (port.rst: `box-drawing-rasterizer`).
+//! The per-code-point drawing routines and their dispatcher.
 //!
-//! A font's own glyphs for these seldom fit the cell. In most monospace fonts
-//! at most sizes a `U+2500` runs a pixel or more past its advance, so that
-//! lines meet across cell borders without a seam, and one that stops short
-//! leaves a gap. Drawn here, every glyph is exactly the cell's size, which is
-//! what foot means by `box-drawings-uses-font-glyphs` being off: lines span the
-//! cell and no more, with no antialiasing dimming their ends. It is also what
-//! lets the painted-cell record leave a row of them alone when the row is
-//! written again as it was (`render::PaintedCells`): a paint that bled into its
-//! neighbour is never spared, so a full-width rule in a font whose glyph
-//! overhangs was repainted whole on every rewrite.
-//!
-//! foot draws into a pixman image, `a1` for a font rendered without
-//! antialiasing and `a8` otherwise; ST/RS antialiases every glyph, so the
-//! buffer here is always 8-bit coverage, and the `a1` paths - the shades'
-//! checker patterns, the arcs drawn without supersampling - set full-coverage
-//! pixels in it, which is what their 1-bit image composites to. The pixman
-//! primitives foot draws with are written out: a box fill, and for the
-//! diagonals and wedges a rasterizer sampling the grid pixman samples an 8-bit
-//! mask's edges on ([`rasterize`]).
+//! `super` holds the buffer (`Buf`) and the pixman-equivalent rasterizer the
+//! routines draw through; this module holds only what each glyph draws.
 
 use crate::font::{CellMetrics, Glyph};
 
-/// The code points drawn here, foot's `GLYPH_*_FIRST`/`_LAST` (terminal.h):
-/// the font keeps a glyph slot for each ([`crate::font::Font::custom_glyph`]).
-pub const BOX_DRAWING_FIRST: u32 = 0x2500;
-pub const BOX_DRAWING_LAST: u32 = 0x259f;
-pub const BRAILLE_FIRST: u32 = 0x2800;
-pub const BRAILLE_LAST: u32 = 0x28ff;
-/// Unicode 16 "Symbols for Legacy Computing Supplement"; the block runs on to
-/// U+1CEAF.
-pub const OCTANTS_FIRST: u32 = 0x1cd00;
-pub const OCTANTS_LAST: u32 = 0x1cde5;
-/// Unicode 13 "Symbols for Legacy Computing"; the block runs on to U+1FBF9.
-pub const LEGACY_FIRST: u32 = 0x1fb00;
-pub const LEGACY_LAST: u32 = 0x1fb9b;
-
-/// foot's `tweak.box-drawing-base-thickness`, in points: what a LIGHT line is
-/// thick before the cell's size scales it ([`glyph`]).
-const BASE_THICKNESS_PT: f32 = match crate::defaults::resolve().box_drawing_base_thickness {
-    Some(pt) => pt,
-    None => 0.04,
+use super::{
+    BASE_THICKNESS_PT, Buf, SOLID_SHADES, Thick, composite_triangle, rasterize_trapezoid, round,
 };
 
-/// foot's `tweak.box-drawing-solid-shades`: the shades (U+2591..U+2593) as
-/// solid blocks of a lightened foreground, rather than checker patterns of the
-/// foreground as it is.
-const SOLID_SHADES: bool = match crate::defaults::resolve().box_drawing_solid_shades {
-    Some(on) => on,
-    None => true,
-};
-
-/// foot's `enum thickness`: the index of a line weight in [`Buf::thickness`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Thick {
-    Light = 0,
-    Heavy = 1,
-}
-
-/// The glyph being drawn, foot's `struct buf`: 8-bit coverage, `width *
-/// height`, row-major with no padding (the stride a [`Glyph`] is read by).
-struct Buf {
-    data: Vec<u8>,
-    width: i32,
-    height: i32,
-    solid_shades: bool,
-    /// By [`Thick`].
-    thickness: [i32; 2],
-    /// For octants, sextants and wedges: where the left half ends and the
-    /// right begins, which overlap when the width is odd.
-    x_halfs: [i32; 2],
-    /// Where the first third ends and the second begins, and where the second
-    /// ends and the last begins.
-    y_thirds: [i32; 2],
-    /// For octants.
-    y_quads: [i32; 3],
-}
-
-impl Buf {
-    /// A blank buffer of `width` by `height`, sized up for the cell as foot's
-    /// `box_drawing` sizes its: `base_thickness` is the LIGHT line's.
-    fn new(width: i32, height: i32, base_thickness: i32, solid_shades: bool) -> Self {
-        let y_thirds = match height % 3 {
-            0 => [height / 3, 2 * height / 3],
-            1 => [height / 3, 2 * height / 3 + 1],
-            _ => {
-                let first = height / 3 + 1;
-                [first, first + height / 3]
-            }
-        };
-        // foot switches on `height % 4` here too, and every arm computes the
-        // same quarters (marked TODO there).
-        let y_quads = [height / 4, height / 2, 3 * height / 4];
-        Self {
-            data: vec![0; (width * height) as usize],
-            width,
-            height,
-            solid_shades,
-            thickness: [
-                thickness(base_thickness, Thick::Light),
-                thickness(base_thickness, Thick::Heavy),
-            ],
-            // Overlap when the width is odd.
-            x_halfs: [
-                // Endpoint of the first half.
-                round(f64::from(width) / 2.0),
-                // Start point of the second half.
-                width / 2,
-            ],
-            y_thirds,
-            y_quads,
-        }
-    }
-
-    fn thickness(&self, thick: Thick) -> i32 {
-        self.thickness[thick as usize]
-    }
-
-    /// foot's `pixman_image_fill_boxes(PIXMAN_OP_SRC, ..)` of one box, clamped
-    /// to the buffer: every pixel of it set to `value`.
-    fn fill(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, value: u8) {
-        let x1 = x1.clamp(0, self.width);
-        let x2 = x2.clamp(0, self.width);
-        let y1 = y1.clamp(0, self.height);
-        let y2 = y2.clamp(0, self.height);
-        if x1 >= x2 {
-            return;
-        }
-        for y in y1..y2 {
-            let row = (y * self.width) as usize;
-            self.data[row + x1 as usize..row + x2 as usize].fill(value);
-        }
-    }
-
-    fn hline(&mut self, x1: i32, x2: i32, y: i32, thick: i32) {
-        self.fill(x1, y, x2, y + thick, 0xff);
-    }
-
-    fn vline(&mut self, y1: i32, y2: i32, x: i32, thick: i32) {
-        self.fill(x, y1, x + thick, y2, 0xff);
-    }
-
-    fn rect(&mut self, x1: i32, y1: i32, x2: i32, y2: i32) {
-        self.fill(x1, y1, x2, y2, 0xff);
-    }
-
-    fn hline_middle(&mut self, thick: Thick) {
-        let thick = self.thickness(thick);
-        self.hline(0, self.width, (self.height - thick) / 2, thick);
-    }
-
-    fn hline_middle_left_mixed(&mut self, vthick: Thick, hthick: Thick) {
-        let vthick = self.thickness(vthick);
-        let hthick = self.thickness(hthick);
-        self.hline(
-            0,
-            i32::midpoint(self.width, vthick),
-            (self.height - hthick) / 2,
-            hthick,
-        );
-    }
-
-    fn hline_middle_left(&mut self, thick: Thick) {
-        self.hline_middle_left_mixed(thick, thick);
-    }
-
-    fn hline_middle_right_mixed(&mut self, vthick: Thick, hthick: Thick) {
-        let vthick = self.thickness(vthick);
-        let hthick = self.thickness(hthick);
-        self.hline(
-            (self.width - vthick) / 2,
-            self.width,
-            (self.height - hthick) / 2,
-            hthick,
-        );
-    }
-
-    fn hline_middle_right(&mut self, thick: Thick) {
-        self.hline_middle_right_mixed(thick, thick);
-    }
-
-    fn vline_middle(&mut self, thick: Thick) {
-        let thick = self.thickness(thick);
-        self.vline(0, self.height, (self.width - thick) / 2, thick);
-    }
-
-    fn vline_middle_up_mixed(&mut self, vthick: Thick, hthick: Thick) {
-        let vthick = self.thickness(vthick);
-        let hthick = self.thickness(hthick);
-        self.vline(
-            0,
-            i32::midpoint(self.height, hthick),
-            (self.width - vthick) / 2,
-            vthick,
-        );
-    }
-
-    fn vline_middle_up(&mut self, thick: Thick) {
-        self.vline_middle_up_mixed(thick, thick);
-    }
-
-    fn vline_middle_down_mixed(&mut self, vthick: Thick, hthick: Thick) {
-        let vthick = self.thickness(vthick);
-        let hthick = self.thickness(hthick);
-        self.vline(
-            (self.height - hthick) / 2,
-            self.height,
-            (self.width - vthick) / 2,
-            vthick,
-        );
-    }
-
-    fn vline_middle_down(&mut self, thick: Thick) {
-        self.vline_middle_down_mixed(thick, thick);
-    }
-}
-
-/// foot's `_thickness`: a HEAVY line is three LIGHT ones.
-fn thickness(base_thickness: i32, thick: Thick) -> i32 {
-    let multiplier = thick as i32 * 2 + 1;
-    debug_assert!(base_thickness >= 1);
-    debug_assert!(matches!(
-        (thick, multiplier),
-        (Thick::Light, 1) | (Thick::Heavy, 3)
-    ));
-    base_thickness * multiplier
-}
-
-/// C's `round`, to the integer it is used as: half away from zero.
-fn round(v: f64) -> i32 {
-    v.round() as i32
-}
-
-/// How coverage rasterized onto the buffer combines with what it holds.
-#[derive(Clone, Copy)]
-enum Op {
-    /// pixman's `pixman_rasterize_trapezoid`: added, saturating.
-    Add,
-    /// `PIXMAN_OP_OVER` of a white source through the coverage as its mask.
-    Over,
-}
-
-/// Rasterize the shape `inside` tells apart, point by point, onto the buffer
-/// under `op`. The points are pixman's for an 8-bit mask (`pixman-edge.c`,
-/// `N_Y_FRAC(8)` by `N_X_FRAC(8)`): 15 rows of 17 a pixel, at the centres of
-/// the sub-cells, each a 255th of the pixel's coverage. The shape's edges can
-/// fall a level off pixman's exact spans at a pixel; nothing here depends on
-/// that.
-fn rasterize(buf: &mut Buf, op: Op, inside: impl Fn(f64, f64) -> bool) {
-    const Y_SAMPLES: i32 = 15;
-    const X_SAMPLES: i32 = 17;
-    for py in 0..buf.height {
-        for px in 0..buf.width {
-            let mut hits: u32 = 0;
-            for i in 0..Y_SAMPLES {
-                let y = f64::from(py) + (f64::from(i) + 0.5) / f64::from(Y_SAMPLES);
-                for j in 0..X_SAMPLES {
-                    let x = f64::from(px) + (f64::from(j) + 0.5) / f64::from(X_SAMPLES);
-                    hits += u32::from(inside(x, y));
-                }
-            }
-            let coverage = hits as u8;
-            let dst = &mut buf.data[(py * buf.width + px) as usize];
-            *dst = match op {
-                Op::Add => dst.saturating_add(coverage),
-                Op::Over => {
-                    let kept = (u32::from(*dst) * (255 - hits) + 127) / 255;
-                    (hits + kept) as u8
-                }
-            };
-        }
-    }
-}
-
-/// pixman's `pixman_rasterize_trapezoid`: the trapezoid between the scanlines
-/// `top` and `bottom`, its left edge the line through `left` and its right the
-/// line through `right`, each given as two points, added to the buffer.
-fn rasterize_trapezoid(
+pub(super) fn draw_box_drawings_dash_horizontal(
     buf: &mut Buf,
-    top: f64,
-    bottom: f64,
-    left: [(f64, f64); 2],
-    right: [(f64, f64); 2],
+    count: i32,
+    thick: i32,
+    mut gap: i32,
 ) {
-    // The edge's x at `y`.
-    let at = |edge: [(f64, f64); 2], y: f64| {
-        let [(x1, y1), (x2, y2)] = edge;
-        x1 + (x2 - x1) * (y - y1) / (y2 - y1)
-    };
-    rasterize(buf, Op::Add, |x, y| {
-        y >= top && y < bottom && x >= at(left, y) && x < at(right, y)
-    });
-}
-
-/// pixman's `pixman_composite_triangles(PIXMAN_OP_OVER, white, ..)` of one
-/// triangle: its coverage composited over the buffer.
-//
-// The edge function as written: a fused multiply-add gains nothing a sample
-// could tell.
-#[allow(clippy::suboptimal_flops)]
-fn composite_triangle(buf: &mut Buf, p1: (i32, i32), p2: (i32, i32), p3: (i32, i32)) {
-    let p = |(x, y): (i32, i32)| (f64::from(x), f64::from(y));
-    let (a, b, c) = (p(p1), p(p2), p(p3));
-    // Which side of the directed edge `from -> to` the point lies, by sign.
-    let side = |from: (f64, f64), to: (f64, f64), x: f64, y: f64| {
-        (to.0 - from.0) * (y - from.1) - (to.1 - from.1) * (x - from.0)
-    };
-    rasterize(buf, Op::Over, |x, y| {
-        let (d1, d2, d3) = (side(a, b, x, y), side(b, c, x, y), side(c, a, x, y));
-        let negative = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-        let positive = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-        !(negative && positive)
-    });
-}
-
-/// foot's `draw_box_drawings_dash_horizontal`: `count` dashes of `thick`
-/// across the cell, `gap` apart, the leftover width shared between them.
-fn draw_box_drawings_dash_horizontal(buf: &mut Buf, count: i32, thick: i32, mut gap: i32) {
     let width = buf.width;
     let height = buf.height;
 
@@ -382,7 +75,7 @@ fn draw_box_drawings_dash_horizontal(buf: &mut Buf, count: i32, thick: i32, mut 
 }
 
 /// foot's `draw_box_drawings_dash_vertical`: the dashes down the cell.
-fn draw_box_drawings_dash_vertical(buf: &mut Buf, count: i32, thick: i32, mut gap: i32) {
+pub(super) fn draw_box_drawings_dash_vertical(buf: &mut Buf, count: i32, thick: i32, mut gap: i32) {
     let width = buf.width;
     let height = buf.height;
 
@@ -442,435 +135,435 @@ fn draw_box_drawings_dash_vertical(buf: &mut Buf, count: i32, thick: i32, mut ga
     }
 }
 
-fn draw_box_drawings_light_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_horizontal(buf: &mut Buf) {
     buf.hline_middle(Thick::Light);
 }
 
-fn draw_box_drawings_heavy_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_horizontal(buf: &mut Buf) {
     buf.hline_middle(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_vertical(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_vertical(buf: &mut Buf) {
     buf.vline_middle(Thick::Light);
 }
 
-fn draw_box_drawings_heavy_vertical(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_vertical(buf: &mut Buf) {
     buf.vline_middle(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_triple_dash_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_triple_dash_horizontal(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Light), buf.thickness(Thick::Light));
     draw_box_drawings_dash_horizontal(buf, 3, thick, gap);
 }
 
-fn draw_box_drawings_heavy_triple_dash_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_triple_dash_horizontal(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Heavy), buf.thickness(Thick::Light));
     draw_box_drawings_dash_horizontal(buf, 3, thick, gap);
 }
 
-fn draw_box_drawings_light_triple_dash_vertical(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_triple_dash_vertical(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Light), buf.thickness(Thick::Heavy));
     draw_box_drawings_dash_vertical(buf, 3, thick, gap);
 }
 
-fn draw_box_drawings_heavy_triple_dash_vertical(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_triple_dash_vertical(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Heavy), buf.thickness(Thick::Heavy));
     draw_box_drawings_dash_vertical(buf, 3, thick, gap);
 }
 
-fn draw_box_drawings_light_quadruple_dash_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_quadruple_dash_horizontal(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Light), buf.thickness(Thick::Light));
     draw_box_drawings_dash_horizontal(buf, 4, thick, gap);
 }
 
-fn draw_box_drawings_heavy_quadruple_dash_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_quadruple_dash_horizontal(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Heavy), buf.thickness(Thick::Light));
     draw_box_drawings_dash_horizontal(buf, 4, thick, gap);
 }
 
-fn draw_box_drawings_light_quadruple_dash_vertical(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_quadruple_dash_vertical(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Light), buf.thickness(Thick::Light));
     draw_box_drawings_dash_vertical(buf, 4, thick, gap);
 }
 
-fn draw_box_drawings_heavy_quadruple_dash_vertical(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_quadruple_dash_vertical(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Heavy), buf.thickness(Thick::Light));
     draw_box_drawings_dash_vertical(buf, 4, thick, gap);
 }
 
-fn draw_box_drawings_light_down_and_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_down_and_right(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_down_light_and_right_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_light_and_right_heavy(buf: &mut Buf) {
     buf.hline_middle_right_mixed(Thick::Light, Thick::Heavy);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_down_heavy_and_right_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_heavy_and_right_light(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_down_mixed(Thick::Heavy, Thick::Light);
 }
 
-fn draw_box_drawings_heavy_down_and_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_down_and_right(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Heavy);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_down_and_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_down_and_left(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_down_light_and_left_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_light_and_left_heavy(buf: &mut Buf) {
     buf.hline_middle_left_mixed(Thick::Light, Thick::Heavy);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_down_heavy_and_left_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_heavy_and_left_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.vline_middle_down_mixed(Thick::Heavy, Thick::Light);
 }
 
-fn draw_box_drawings_heavy_down_and_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_down_and_left(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_up_and_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_up_and_right(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_up(Thick::Light);
 }
 
-fn draw_box_drawings_up_light_and_right_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_light_and_right_heavy(buf: &mut Buf) {
     buf.hline_middle_right_mixed(Thick::Light, Thick::Heavy);
     buf.vline_middle_up(Thick::Light);
 }
 
-fn draw_box_drawings_up_heavy_and_right_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_heavy_and_right_light(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_up_mixed(Thick::Heavy, Thick::Light);
 }
 
-fn draw_box_drawings_heavy_up_and_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_up_and_right(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Heavy);
     buf.vline_middle_up(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_up_and_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_up_and_left(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.vline_middle_up(Thick::Light);
 }
 
-fn draw_box_drawings_up_light_and_left_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_light_and_left_heavy(buf: &mut Buf) {
     buf.hline_middle_left_mixed(Thick::Light, Thick::Heavy);
     buf.vline_middle_up(Thick::Light);
 }
 
-fn draw_box_drawings_up_heavy_and_left_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_heavy_and_left_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.vline_middle_up_mixed(Thick::Heavy, Thick::Light);
 }
 
-fn draw_box_drawings_heavy_up_and_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_up_and_left(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.vline_middle_up(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_vertical_and_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_vertical_and_right(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle(Thick::Light);
 }
 
-fn draw_box_drawings_vertical_light_and_right_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_light_and_right_heavy(buf: &mut Buf) {
     buf.hline_middle_right_mixed(Thick::Light, Thick::Heavy);
     buf.vline_middle(Thick::Light);
 }
 
-fn draw_box_drawings_up_heavy_and_right_down_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_heavy_and_right_down_light(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_up_mixed(Thick::Heavy, Thick::Light);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_down_heavy_and_right_up_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_heavy_and_right_up_light(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_up(Thick::Light);
     buf.vline_middle_down_mixed(Thick::Heavy, Thick::Light);
 }
 
-fn draw_box_drawings_vertical_heavy_and_right_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_heavy_and_right_light(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle(Thick::Heavy);
 }
 
-fn draw_box_drawings_down_light_and_right_up_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_light_and_right_up_heavy(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Heavy);
     buf.vline_middle_up(Thick::Heavy);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_up_light_and_right_down_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_light_and_right_down_heavy(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Heavy);
     buf.vline_middle_up(Thick::Light);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_heavy_vertical_and_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_vertical_and_right(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Heavy);
     buf.vline_middle(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_vertical_and_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_vertical_and_left(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.vline_middle(Thick::Light);
 }
 
-fn draw_box_drawings_vertical_light_and_left_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_light_and_left_heavy(buf: &mut Buf) {
     buf.hline_middle_left_mixed(Thick::Light, Thick::Heavy);
     buf.vline_middle(Thick::Light);
 }
 
-fn draw_box_drawings_up_heavy_and_left_down_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_heavy_and_left_down_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.vline_middle_up_mixed(Thick::Heavy, Thick::Light);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_down_heavy_and_left_up_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_heavy_and_left_up_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.vline_middle_up(Thick::Light);
     buf.vline_middle_down_mixed(Thick::Heavy, Thick::Light);
 }
 
-fn draw_box_drawings_vertical_heavy_and_left_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_heavy_and_left_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.vline_middle(Thick::Heavy);
 }
 
-fn draw_box_drawings_down_light_and_left_up_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_light_and_left_up_heavy(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.vline_middle_up(Thick::Heavy);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_up_light_and_left_down_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_light_and_left_down_heavy(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.vline_middle_up(Thick::Light);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_heavy_vertical_and_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_vertical_and_left(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.vline_middle(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_down_and_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_down_and_horizontal(buf: &mut Buf) {
     buf.hline_middle(Thick::Light);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_left_heavy_and_right_down_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_left_heavy_and_right_down_light(buf: &mut Buf) {
     buf.hline_middle_left_mixed(Thick::Light, Thick::Heavy);
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_right_heavy_and_left_down_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_right_heavy_and_left_down_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.hline_middle_right_mixed(Thick::Light, Thick::Heavy);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_down_light_and_horizontal_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_light_and_horizontal_heavy(buf: &mut Buf) {
     buf.hline_middle(Thick::Heavy);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_down_heavy_and_horizontal_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_heavy_and_horizontal_light(buf: &mut Buf) {
     buf.hline_middle(Thick::Light);
     buf.vline_middle_down_mixed(Thick::Heavy, Thick::Light);
 }
 
-fn draw_box_drawings_right_light_and_left_down_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_right_light_and_left_down_heavy(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_left_light_and_right_down_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_left_light_and_right_down_heavy(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.hline_middle_right(Thick::Heavy);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_heavy_down_and_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_down_and_horizontal(buf: &mut Buf) {
     buf.hline_middle(Thick::Heavy);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_up_and_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_up_and_horizontal(buf: &mut Buf) {
     buf.hline_middle(Thick::Light);
     buf.vline_middle_up(Thick::Light);
 }
 
-fn draw_box_drawings_left_heavy_and_right_up_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_left_heavy_and_right_up_light(buf: &mut Buf) {
     buf.hline_middle_left_mixed(Thick::Light, Thick::Heavy);
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_up(Thick::Light);
 }
 
-fn draw_box_drawings_right_heavy_and_left_up_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_right_heavy_and_left_up_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.hline_middle_right_mixed(Thick::Light, Thick::Heavy);
     buf.vline_middle_up(Thick::Light);
 }
 
-fn draw_box_drawings_up_light_and_horizontal_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_light_and_horizontal_heavy(buf: &mut Buf) {
     buf.hline_middle(Thick::Heavy);
     buf.vline_middle_up(Thick::Light);
 }
 
-fn draw_box_drawings_up_heavy_and_horizontal_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_heavy_and_horizontal_light(buf: &mut Buf) {
     buf.hline_middle(Thick::Light);
     buf.vline_middle_up_mixed(Thick::Heavy, Thick::Light);
 }
 
-fn draw_box_drawings_right_light_and_left_up_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_right_light_and_left_up_heavy(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_up(Thick::Heavy);
 }
 
-fn draw_box_drawings_left_light_and_right_up_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_left_light_and_right_up_heavy(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.hline_middle_right(Thick::Heavy);
     buf.vline_middle_up(Thick::Heavy);
 }
 
-fn draw_box_drawings_heavy_up_and_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_up_and_horizontal(buf: &mut Buf) {
     buf.hline_middle(Thick::Heavy);
     buf.vline_middle_up(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_vertical_and_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_vertical_and_horizontal(buf: &mut Buf) {
     buf.hline_middle(Thick::Light);
     buf.vline_middle(Thick::Light);
 }
 
-fn draw_box_drawings_left_heavy_and_right_vertical_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_left_heavy_and_right_vertical_light(buf: &mut Buf) {
     buf.hline_middle_left_mixed(Thick::Light, Thick::Heavy);
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle(Thick::Light);
 }
 
-fn draw_box_drawings_right_heavy_and_left_vertical_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_right_heavy_and_left_vertical_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.hline_middle_right_mixed(Thick::Light, Thick::Heavy);
     buf.vline_middle(Thick::Light);
 }
 
-fn draw_box_drawings_vertical_light_and_horizontal_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_light_and_horizontal_heavy(buf: &mut Buf) {
     buf.hline_middle(Thick::Heavy);
     buf.vline_middle(Thick::Light);
 }
 
-fn draw_box_drawings_up_heavy_and_down_horizontal_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_heavy_and_down_horizontal_light(buf: &mut Buf) {
     buf.hline_middle(Thick::Light);
     buf.vline_middle_up_mixed(Thick::Heavy, Thick::Light);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_down_heavy_and_up_horizontal_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_heavy_and_up_horizontal_light(buf: &mut Buf) {
     buf.hline_middle(Thick::Light);
     buf.vline_middle_up(Thick::Light);
     buf.vline_middle_down_mixed(Thick::Heavy, Thick::Light);
 }
 
-fn draw_box_drawings_vertical_heavy_and_horizontal_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_heavy_and_horizontal_light(buf: &mut Buf) {
     buf.hline_middle(Thick::Light);
     buf.vline_middle(Thick::Heavy);
 }
 
-fn draw_box_drawings_left_up_heavy_and_right_down_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_left_up_heavy_and_right_down_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_up(Thick::Heavy);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_right_up_heavy_and_left_down_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_right_up_heavy_and_left_down_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.hline_middle_right(Thick::Heavy);
     buf.vline_middle_up(Thick::Heavy);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_left_down_heavy_and_right_up_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_left_down_heavy_and_right_up_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle_up(Thick::Light);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_right_down_heavy_and_left_up_light(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_right_down_heavy_and_left_up_light(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.hline_middle_right(Thick::Heavy);
     buf.vline_middle_up(Thick::Light);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_down_light_and_up_horizontal_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_light_and_up_horizontal_heavy(buf: &mut Buf) {
     buf.hline_middle(Thick::Heavy);
     buf.vline_middle_up(Thick::Heavy);
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_up_light_and_down_horizontal_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_light_and_down_horizontal_heavy(buf: &mut Buf) {
     buf.hline_middle(Thick::Heavy);
     buf.vline_middle_up(Thick::Light);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_right_light_and_left_vertical_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_right_light_and_left_vertical_heavy(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.hline_middle_right(Thick::Light);
     buf.vline_middle(Thick::Heavy);
 }
 
-fn draw_box_drawings_left_light_and_right_vertical_heavy(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_left_light_and_right_vertical_heavy(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.hline_middle_right(Thick::Heavy);
     buf.vline_middle(Thick::Heavy);
 }
 
-fn draw_box_drawings_heavy_vertical_and_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_vertical_and_horizontal(buf: &mut Buf) {
     buf.hline_middle(Thick::Heavy);
     buf.vline_middle(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_double_dash_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_double_dash_horizontal(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Light), buf.thickness(Thick::Light));
     draw_box_drawings_dash_horizontal(buf, 2, thick, gap);
 }
 
-fn draw_box_drawings_heavy_double_dash_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_double_dash_horizontal(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Heavy), buf.thickness(Thick::Light));
     draw_box_drawings_dash_horizontal(buf, 2, thick, gap);
 }
 
-fn draw_box_drawings_light_double_dash_vertical(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_double_dash_vertical(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Light), buf.thickness(Thick::Heavy));
     draw_box_drawings_dash_vertical(buf, 2, thick, gap);
 }
 
-fn draw_box_drawings_heavy_double_dash_vertical(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_double_dash_vertical(buf: &mut Buf) {
     let (thick, gap) = (buf.thickness(Thick::Heavy), buf.thickness(Thick::Heavy));
     draw_box_drawings_dash_vertical(buf, 2, thick, gap);
 }
 
-fn draw_box_drawings_double_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_horizontal(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let mid = (buf.height - thick * 3) / 2;
 
@@ -878,7 +571,7 @@ fn draw_box_drawings_double_horizontal(buf: &mut Buf) {
     buf.hline(0, buf.width, mid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_double_vertical(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_vertical(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let mid = (buf.width - thick * 3) / 2;
 
@@ -886,7 +579,7 @@ fn draw_box_drawings_double_vertical(buf: &mut Buf) {
     buf.vline(0, buf.height, mid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_down_single_and_right_double(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_single_and_right_double(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick) / 2;
@@ -897,7 +590,7 @@ fn draw_box_drawings_down_single_and_right_double(buf: &mut Buf) {
     buf.hline(vmid, buf.width, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_down_double_and_right_single(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_double_and_right_single(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -908,7 +601,7 @@ fn draw_box_drawings_down_double_and_right_single(buf: &mut Buf) {
     buf.vline(hmid, buf.height, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_double_down_and_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_down_and_right(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -920,7 +613,7 @@ fn draw_box_drawings_double_down_and_right(buf: &mut Buf) {
     buf.hline(vmid + 2 * thick, buf.width, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_down_single_and_left_double(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_single_and_left_double(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = i32::midpoint(buf.width, thick);
@@ -931,7 +624,7 @@ fn draw_box_drawings_down_single_and_left_double(buf: &mut Buf) {
     buf.hline(0, vmid, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_down_double_and_left_single(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_double_and_left_single(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -942,7 +635,7 @@ fn draw_box_drawings_down_double_and_left_single(buf: &mut Buf) {
     buf.vline(hmid, buf.height, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_double_down_and_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_down_and_left(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -954,7 +647,7 @@ fn draw_box_drawings_double_down_and_left(buf: &mut Buf) {
     buf.hline(0, vmid, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_up_single_and_right_double(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_single_and_right_double(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick) / 2;
@@ -965,7 +658,7 @@ fn draw_box_drawings_up_single_and_right_double(buf: &mut Buf) {
     buf.hline(vmid, buf.width, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_up_double_and_right_single(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_double_and_right_single(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = i32::midpoint(buf.height, thick);
     let vmid = (buf.width - thick * 3) / 2;
@@ -976,7 +669,7 @@ fn draw_box_drawings_up_double_and_right_single(buf: &mut Buf) {
     buf.vline(0, hmid, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_double_up_and_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_up_and_right(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -988,7 +681,7 @@ fn draw_box_drawings_double_up_and_right(buf: &mut Buf) {
     buf.hline(vmid, buf.width, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_up_single_and_left_double(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_single_and_left_double(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = i32::midpoint(buf.width, thick);
@@ -999,7 +692,7 @@ fn draw_box_drawings_up_single_and_left_double(buf: &mut Buf) {
     buf.hline(0, vmid, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_up_double_and_left_single(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_double_and_left_single(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = i32::midpoint(buf.height, thick);
     let vmid = (buf.width - thick * 3) / 2;
@@ -1010,7 +703,7 @@ fn draw_box_drawings_up_double_and_left_single(buf: &mut Buf) {
     buf.vline(0, hmid, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_double_up_and_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_up_and_left(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -1022,7 +715,7 @@ fn draw_box_drawings_double_up_and_left(buf: &mut Buf) {
     buf.hline(0, vmid + 2 * thick, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_vertical_single_and_right_double(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_single_and_right_double(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick) / 2;
@@ -1033,7 +726,7 @@ fn draw_box_drawings_vertical_single_and_right_double(buf: &mut Buf) {
     buf.hline(vmid, buf.width, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_vertical_double_and_right_single(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_double_and_right_single(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let vmid = (buf.width - thick * 3) / 2;
 
@@ -1043,7 +736,7 @@ fn draw_box_drawings_vertical_double_and_right_single(buf: &mut Buf) {
     buf.vline(0, buf.height, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_double_vertical_and_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_vertical_and_right(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -1056,7 +749,7 @@ fn draw_box_drawings_double_vertical_and_right(buf: &mut Buf) {
     buf.hline(vmid + 2 * thick, buf.width, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_vertical_single_and_left_double(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_single_and_left_double(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = i32::midpoint(buf.width, thick);
@@ -1067,7 +760,7 @@ fn draw_box_drawings_vertical_single_and_left_double(buf: &mut Buf) {
     buf.hline(0, vmid, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_vertical_double_and_left_single(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_double_and_left_single(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let vmid = (buf.width - thick * 3) / 2;
 
@@ -1077,7 +770,7 @@ fn draw_box_drawings_vertical_double_and_left_single(buf: &mut Buf) {
     buf.vline(0, buf.height, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_double_vertical_and_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_vertical_and_left(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -1090,7 +783,7 @@ fn draw_box_drawings_double_vertical_and_left(buf: &mut Buf) {
     buf.hline(0, vmid, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_down_single_and_horizontal_double(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_single_and_horizontal_double(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
 
@@ -1100,7 +793,7 @@ fn draw_box_drawings_down_single_and_horizontal_double(buf: &mut Buf) {
     buf.hline(0, buf.width, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_down_double_and_horizontal_single(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_down_double_and_horizontal_single(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -1111,7 +804,7 @@ fn draw_box_drawings_down_double_and_horizontal_single(buf: &mut Buf) {
     buf.vline(hmid, buf.height, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_double_down_and_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_down_and_horizontal(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -1124,7 +817,7 @@ fn draw_box_drawings_double_down_and_horizontal(buf: &mut Buf) {
     buf.vline(hmid + 2 * thick, buf.height, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_up_single_and_horizontal_double(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_single_and_horizontal_double(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick) / 2;
@@ -1135,7 +828,7 @@ fn draw_box_drawings_up_single_and_horizontal_double(buf: &mut Buf) {
     buf.hline(0, buf.width, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_up_double_and_horizontal_single(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_up_double_and_horizontal_single(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -1146,7 +839,7 @@ fn draw_box_drawings_up_double_and_horizontal_single(buf: &mut Buf) {
     buf.vline(0, hmid, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_double_up_and_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_up_and_horizontal(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -1159,7 +852,7 @@ fn draw_box_drawings_double_up_and_horizontal(buf: &mut Buf) {
     buf.hline(0, buf.width, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_vertical_single_and_horizontal_double(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_single_and_horizontal_double(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
 
@@ -1169,7 +862,7 @@ fn draw_box_drawings_vertical_single_and_horizontal_double(buf: &mut Buf) {
     buf.hline(0, buf.width, hmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_vertical_double_and_horizontal_single(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_vertical_double_and_horizontal_single(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let vmid = (buf.width - thick * 3) / 2;
 
@@ -1179,7 +872,7 @@ fn draw_box_drawings_vertical_double_and_horizontal_single(buf: &mut Buf) {
     buf.vline(0, buf.height, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_double_vertical_and_horizontal(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_double_vertical_and_horizontal(buf: &mut Buf) {
     let thick = buf.thickness(Thick::Light);
     let hmid = (buf.height - thick * 3) / 2;
     let vmid = (buf.width - thick * 3) / 2;
@@ -1195,59 +888,59 @@ fn draw_box_drawings_double_vertical_and_horizontal(buf: &mut Buf) {
     buf.vline(hmid + 2 * thick, buf.height, vmid + 2 * thick, thick);
 }
 
-fn draw_box_drawings_light_diagonal_cross(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_diagonal_cross(buf: &mut Buf) {
     draw_box_drawings_light_diagonal_upper_right_to_lower_left(buf);
     draw_box_drawings_light_diagonal_upper_left_to_lower_right(buf);
 }
 
-fn draw_box_drawings_light_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_left(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
 }
 
-fn draw_box_drawings_light_up(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_up(buf: &mut Buf) {
     buf.vline_middle_up(Thick::Light);
 }
 
-fn draw_box_drawings_light_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_right(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Light);
 }
 
-fn draw_box_drawings_light_down(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_down(buf: &mut Buf) {
     buf.vline_middle_down(Thick::Light);
 }
 
-fn draw_box_drawings_heavy_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_left(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
 }
 
-fn draw_box_drawings_heavy_up(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_up(buf: &mut Buf) {
     buf.vline_middle_up(Thick::Heavy);
 }
 
-fn draw_box_drawings_heavy_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_right(buf: &mut Buf) {
     buf.hline_middle_right(Thick::Heavy);
 }
 
-fn draw_box_drawings_heavy_down(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_down(buf: &mut Buf) {
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_left_and_heavy_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_left_and_heavy_right(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Light);
     buf.hline_middle_right(Thick::Heavy);
 }
 
-fn draw_box_drawings_light_up_and_heavy_down(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_up_and_heavy_down(buf: &mut Buf) {
     buf.vline_middle_up(Thick::Light);
     buf.vline_middle_down(Thick::Heavy);
 }
 
-fn draw_box_drawings_heavy_left_and_light_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_left_and_light_right(buf: &mut Buf) {
     buf.hline_middle_left(Thick::Heavy);
     buf.hline_middle_right(Thick::Light);
 }
 
-fn draw_box_drawings_heavy_up_and_light_down(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_heavy_up_and_light_down(buf: &mut Buf) {
     buf.vline_middle_up(Thick::Heavy);
     buf.vline_middle_down(Thick::Light);
 }
@@ -1261,7 +954,7 @@ fn draw_box_drawings_heavy_up_and_light_down(buf: &mut Buf) {
 // the one it draws: the fused and hypotenuse forms clippy asks for round
 // differently.
 #[allow(clippy::suboptimal_flops, clippy::imprecise_flops)]
-fn draw_box_drawings_light_arc(buf: &mut Buf, wc: u32) {
+pub(super) fn draw_box_drawings_light_arc(buf: &mut Buf, wc: u32) {
     const SUPERSAMPLE: i32 = 4;
     let height = buf.height * SUPERSAMPLE;
     let width = buf.width * SUPERSAMPLE;
@@ -1500,7 +1193,7 @@ fn draw_box_drawings_light_arc(buf: &mut Buf, wc: u32) {
     );
 }
 
-fn draw_box_drawings_light_diagonal_upper_right_to_lower_left(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_diagonal_upper_right_to_lower_left(buf: &mut Buf) {
     let half = f64::from(buf.thickness(Thick::Light)) / 2.0;
     let (width, height) = (f64::from(buf.width), f64::from(buf.height));
     rasterize_trapezoid(
@@ -1512,7 +1205,7 @@ fn draw_box_drawings_light_diagonal_upper_right_to_lower_left(buf: &mut Buf) {
     );
 }
 
-fn draw_box_drawings_light_diagonal_upper_left_to_lower_right(buf: &mut Buf) {
+pub(super) fn draw_box_drawings_light_diagonal_upper_left_to_lower_right(buf: &mut Buf) {
     let half = f64::from(buf.thickness(Thick::Light)) / 2.0;
     let (width, height) = (f64::from(buf.width), f64::from(buf.height));
     rasterize_trapezoid(
@@ -1524,11 +1217,11 @@ fn draw_box_drawings_light_diagonal_upper_left_to_lower_right(buf: &mut Buf) {
     );
 }
 
-fn draw_upper_half_block(buf: &mut Buf) {
+pub(super) fn draw_upper_half_block(buf: &mut Buf) {
     buf.rect(0, 0, buf.width, round(f64::from(buf.height) / 2.0));
 }
 
-fn draw_lower_one_eighth_block(buf: &mut Buf) {
+pub(super) fn draw_lower_one_eighth_block(buf: &mut Buf) {
     buf.rect(
         0,
         buf.height - round(f64::from(buf.height) / 8.0),
@@ -1537,7 +1230,7 @@ fn draw_lower_one_eighth_block(buf: &mut Buf) {
     );
 }
 
-fn draw_lower_one_quarter_block(buf: &mut Buf) {
+pub(super) fn draw_lower_one_quarter_block(buf: &mut Buf) {
     buf.rect(
         0,
         buf.height - round(f64::from(buf.height) / 4.0),
@@ -1546,7 +1239,7 @@ fn draw_lower_one_quarter_block(buf: &mut Buf) {
     );
 }
 
-fn draw_lower_three_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_lower_three_eighths_block(buf: &mut Buf) {
     buf.rect(
         0,
         buf.height - round(3.0 * f64::from(buf.height) / 8.0),
@@ -1555,7 +1248,7 @@ fn draw_lower_three_eighths_block(buf: &mut Buf) {
     );
 }
 
-fn draw_lower_half_block(buf: &mut Buf) {
+pub(super) fn draw_lower_half_block(buf: &mut Buf) {
     buf.rect(
         0,
         buf.height - round(f64::from(buf.height) / 2.0),
@@ -1564,7 +1257,7 @@ fn draw_lower_half_block(buf: &mut Buf) {
     );
 }
 
-fn draw_lower_five_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_lower_five_eighths_block(buf: &mut Buf) {
     buf.rect(
         0,
         buf.height - round(5.0 * f64::from(buf.height) / 8.0),
@@ -1573,7 +1266,7 @@ fn draw_lower_five_eighths_block(buf: &mut Buf) {
     );
 }
 
-fn draw_lower_three_quarters_block(buf: &mut Buf) {
+pub(super) fn draw_lower_three_quarters_block(buf: &mut Buf) {
     buf.rect(
         0,
         buf.height - round(3.0 * f64::from(buf.height) / 4.0),
@@ -1582,7 +1275,7 @@ fn draw_lower_three_quarters_block(buf: &mut Buf) {
     );
 }
 
-fn draw_lower_seven_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_lower_seven_eighths_block(buf: &mut Buf) {
     buf.rect(
         0,
         buf.height - round(7.0 * f64::from(buf.height) / 8.0),
@@ -1591,96 +1284,96 @@ fn draw_lower_seven_eighths_block(buf: &mut Buf) {
     );
 }
 
-fn draw_upper_one_quarter_block(buf: &mut Buf) {
+pub(super) fn draw_upper_one_quarter_block(buf: &mut Buf) {
     buf.rect(0, 0, buf.width, round(f64::from(buf.height) / 4.0));
 }
 
-fn draw_upper_three_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_upper_three_eighths_block(buf: &mut Buf) {
     buf.rect(0, 0, buf.width, round(3.0 * f64::from(buf.height) / 8.0));
 }
 
-fn draw_upper_five_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_upper_five_eighths_block(buf: &mut Buf) {
     buf.rect(0, 0, buf.width, round(5.0 * f64::from(buf.height) / 8.0));
 }
 
-fn draw_upper_three_quarters_block(buf: &mut Buf) {
+pub(super) fn draw_upper_three_quarters_block(buf: &mut Buf) {
     buf.rect(0, 0, buf.width, round(3.0 * f64::from(buf.height) / 4.0));
 }
 
-fn draw_upper_seven_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_upper_seven_eighths_block(buf: &mut Buf) {
     buf.rect(0, 0, buf.width, round(7.0 * f64::from(buf.height) / 8.0));
 }
 
-fn draw_full_block(buf: &mut Buf) {
+pub(super) fn draw_full_block(buf: &mut Buf) {
     buf.rect(0, 0, buf.width, buf.height);
 }
 
-fn draw_left_seven_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_left_seven_eighths_block(buf: &mut Buf) {
     buf.rect(0, 0, round(7.0 * f64::from(buf.width) / 8.0), buf.height);
 }
 
-fn draw_left_three_quarters_block(buf: &mut Buf) {
+pub(super) fn draw_left_three_quarters_block(buf: &mut Buf) {
     buf.rect(0, 0, round(3.0 * f64::from(buf.width) / 4.0), buf.height);
 }
 
-fn draw_left_five_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_left_five_eighths_block(buf: &mut Buf) {
     buf.rect(0, 0, round(5.0 * f64::from(buf.width) / 8.0), buf.height);
 }
 
-fn draw_left_half_block(buf: &mut Buf) {
+pub(super) fn draw_left_half_block(buf: &mut Buf) {
     buf.rect(0, 0, round(f64::from(buf.width) / 2.0), buf.height);
 }
 
-fn draw_left_three_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_left_three_eighths_block(buf: &mut Buf) {
     buf.rect(0, 0, round(3.0 * f64::from(buf.width) / 8.0), buf.height);
 }
 
-fn draw_left_one_quarter_block(buf: &mut Buf) {
+pub(super) fn draw_left_one_quarter_block(buf: &mut Buf) {
     buf.rect(0, 0, round(f64::from(buf.width) / 4.0), buf.height);
 }
 
 /// The `n`th eighth of the cell's width, from the left.
-fn draw_vertical_one_eighth_block_n(buf: &mut Buf, n: i32) {
+pub(super) fn draw_vertical_one_eighth_block_n(buf: &mut Buf, n: i32) {
     let x = round(f64::from(n) * f64::from(buf.width) / 8.0);
     let w = round(f64::from(buf.width) / 8.0);
     buf.rect(x, 0, x + w, buf.height);
 }
 
-fn draw_left_one_eighth_block(buf: &mut Buf) {
+pub(super) fn draw_left_one_eighth_block(buf: &mut Buf) {
     draw_vertical_one_eighth_block_n(buf, 0);
 }
 
-fn draw_vertical_one_eighth_block_2(buf: &mut Buf) {
+pub(super) fn draw_vertical_one_eighth_block_2(buf: &mut Buf) {
     draw_vertical_one_eighth_block_n(buf, 1);
 }
 
-fn draw_vertical_one_eighth_block_3(buf: &mut Buf) {
+pub(super) fn draw_vertical_one_eighth_block_3(buf: &mut Buf) {
     draw_vertical_one_eighth_block_n(buf, 2);
 }
 
-fn draw_vertical_one_eighth_block_4(buf: &mut Buf) {
+pub(super) fn draw_vertical_one_eighth_block_4(buf: &mut Buf) {
     draw_vertical_one_eighth_block_n(buf, 3);
 }
 
-fn draw_vertical_one_eighth_block_5(buf: &mut Buf) {
+pub(super) fn draw_vertical_one_eighth_block_5(buf: &mut Buf) {
     draw_vertical_one_eighth_block_n(buf, 4);
 }
 
-fn draw_vertical_one_eighth_block_6(buf: &mut Buf) {
+pub(super) fn draw_vertical_one_eighth_block_6(buf: &mut Buf) {
     draw_vertical_one_eighth_block_n(buf, 5);
 }
 
-fn draw_vertical_one_eighth_block_7(buf: &mut Buf) {
+pub(super) fn draw_vertical_one_eighth_block_7(buf: &mut Buf) {
     draw_vertical_one_eighth_block_n(buf, 6);
 }
 
-fn draw_right_half_block(buf: &mut Buf) {
+pub(super) fn draw_right_half_block(buf: &mut Buf) {
     buf.rect(round(f64::from(buf.width) / 2.0), 0, buf.width, buf.height);
 }
 
 /// foot's `draw_pixman_shade`: the whole cell at one coverage, the high byte
 /// of the 16-bit alpha foot fills its `a8` image with.
-fn draw_pixman_shade(buf: &mut Buf, v: u16) {
+pub(super) fn draw_pixman_shade(buf: &mut Buf, v: u16) {
     buf.fill(0, 0, buf.width, buf.height, (v >> 8) as u8);
 }
 
@@ -1690,7 +1383,7 @@ fn set_pattern_pixel(buf: &mut Buf, row: i32, col: i32) {
     buf.data[(row * buf.width + col) as usize] = 0xff;
 }
 
-fn draw_light_shade(buf: &mut Buf) {
+pub(super) fn draw_light_shade(buf: &mut Buf) {
     if buf.solid_shades {
         draw_pixman_shade(buf, 0x4000);
     } else {
@@ -1702,7 +1395,7 @@ fn draw_light_shade(buf: &mut Buf) {
     }
 }
 
-fn draw_medium_shade(buf: &mut Buf) {
+pub(super) fn draw_medium_shade(buf: &mut Buf) {
     if buf.solid_shades {
         draw_pixman_shade(buf, 0x8000);
     } else {
@@ -1714,7 +1407,7 @@ fn draw_medium_shade(buf: &mut Buf) {
     }
 }
 
-fn draw_dark_shade(buf: &mut Buf) {
+pub(super) fn draw_dark_shade(buf: &mut Buf) {
     if buf.solid_shades {
         draw_pixman_shade(buf, 0xc000);
     } else {
@@ -1727,41 +1420,41 @@ fn draw_dark_shade(buf: &mut Buf) {
 }
 
 /// The `n`th eighth of the cell's height, from the top.
-fn draw_horizontal_one_eighth_block_n(buf: &mut Buf, n: i32) {
+pub(super) fn draw_horizontal_one_eighth_block_n(buf: &mut Buf, n: i32) {
     let y = round(f64::from(n) * f64::from(buf.height) / 8.0);
     let h = round(f64::from(buf.height) / 8.0);
     buf.rect(0, y, buf.width, y + h);
 }
 
-fn draw_upper_one_eighth_block(buf: &mut Buf) {
+pub(super) fn draw_upper_one_eighth_block(buf: &mut Buf) {
     draw_horizontal_one_eighth_block_n(buf, 0);
 }
 
-fn draw_horizontal_one_eighth_block_2(buf: &mut Buf) {
+pub(super) fn draw_horizontal_one_eighth_block_2(buf: &mut Buf) {
     draw_horizontal_one_eighth_block_n(buf, 1);
 }
 
-fn draw_horizontal_one_eighth_block_3(buf: &mut Buf) {
+pub(super) fn draw_horizontal_one_eighth_block_3(buf: &mut Buf) {
     draw_horizontal_one_eighth_block_n(buf, 2);
 }
 
-fn draw_horizontal_one_eighth_block_4(buf: &mut Buf) {
+pub(super) fn draw_horizontal_one_eighth_block_4(buf: &mut Buf) {
     draw_horizontal_one_eighth_block_n(buf, 3);
 }
 
-fn draw_horizontal_one_eighth_block_5(buf: &mut Buf) {
+pub(super) fn draw_horizontal_one_eighth_block_5(buf: &mut Buf) {
     draw_horizontal_one_eighth_block_n(buf, 4);
 }
 
-fn draw_horizontal_one_eighth_block_6(buf: &mut Buf) {
+pub(super) fn draw_horizontal_one_eighth_block_6(buf: &mut Buf) {
     draw_horizontal_one_eighth_block_n(buf, 5);
 }
 
-fn draw_horizontal_one_eighth_block_7(buf: &mut Buf) {
+pub(super) fn draw_horizontal_one_eighth_block_7(buf: &mut Buf) {
     draw_horizontal_one_eighth_block_n(buf, 6);
 }
 
-fn draw_right_one_eighth_block(buf: &mut Buf) {
+pub(super) fn draw_right_one_eighth_block(buf: &mut Buf) {
     buf.rect(
         buf.width - round(f64::from(buf.width) / 8.0),
         0,
@@ -1806,12 +1499,12 @@ fn quad_lower_right(buf: &mut Buf) {
 }
 
 /// The quadrants each of U+2596..U+259F fills, by bit.
-const QUADRANT_UPPER_LEFT: u8 = 1 << 0;
-const QUADRANT_UPPER_RIGHT: u8 = 1 << 1;
-const QUADRANT_LOWER_LEFT: u8 = 1 << 2;
-const QUADRANT_LOWER_RIGHT: u8 = 1 << 3;
+pub(super) const QUADRANT_UPPER_LEFT: u8 = 1 << 0;
+pub(super) const QUADRANT_UPPER_RIGHT: u8 = 1 << 1;
+pub(super) const QUADRANT_LOWER_LEFT: u8 = 1 << 2;
+pub(super) const QUADRANT_LOWER_RIGHT: u8 = 1 << 3;
 
-const QUADRANT_MATRIX: [u8; 10] = {
+pub(super) const QUADRANT_MATRIX: [u8; 10] = {
     use self::{
         QUADRANT_LOWER_LEFT as LOWER_LEFT, QUADRANT_LOWER_RIGHT as LOWER_RIGHT,
         QUADRANT_UPPER_LEFT as UPPER_LEFT, QUADRANT_UPPER_RIGHT as UPPER_RIGHT,
@@ -1830,7 +1523,7 @@ const QUADRANT_MATRIX: [u8; 10] = {
     ]
 };
 
-fn draw_quadrant(buf: &mut Buf, wc: u32) {
+pub(super) fn draw_quadrant(buf: &mut Buf, wc: u32) {
     debug_assert!((0x2596..=0x259f).contains(&wc));
     let idx = (wc - 0x2596) as usize;
     let encoded = QUADRANT_MATRIX[idx];
@@ -1854,7 +1547,7 @@ fn draw_quadrant(buf: &mut Buf, wc: u32) {
 
 /// foot's `draw_braille`: two columns of four dots, the dot size, the spacing
 /// and the margins fitted to the cell in that order of preference.
-fn draw_braille(buf: &mut Buf, wc: u32) {
+pub(super) fn draw_braille(buf: &mut Buf, wc: u32) {
     let mut w = (buf.width / 4).min(buf.height / 8);
     let mut x_spacing = buf.width / 4;
     let mut y_spacing = buf.height / 8;
@@ -1977,14 +1670,14 @@ fn sextant_lower_right(buf: &mut Buf) {
 }
 
 /// The sextants each of U+1FB00..U+1FB3B fills, by bit.
-const SEXTANT_UPPER_LEFT: u8 = 1 << 0;
-const SEXTANT_MIDDLE_LEFT: u8 = 1 << 1;
-const SEXTANT_LOWER_LEFT: u8 = 1 << 2;
-const SEXTANT_UPPER_RIGHT: u8 = 1 << 3;
-const SEXTANT_MIDDLE_RIGHT: u8 = 1 << 4;
-const SEXTANT_LOWER_RIGHT: u8 = 1 << 5;
+pub(super) const SEXTANT_UPPER_LEFT: u8 = 1 << 0;
+pub(super) const SEXTANT_MIDDLE_LEFT: u8 = 1 << 1;
+pub(super) const SEXTANT_LOWER_LEFT: u8 = 1 << 2;
+pub(super) const SEXTANT_UPPER_RIGHT: u8 = 1 << 3;
+pub(super) const SEXTANT_MIDDLE_RIGHT: u8 = 1 << 4;
+pub(super) const SEXTANT_LOWER_RIGHT: u8 = 1 << 5;
 
-const SEXTANT_MATRIX: [u8; 60] = {
+pub(super) const SEXTANT_MATRIX: [u8; 60] = {
     use self::{
         SEXTANT_LOWER_LEFT as LOWER_LEFT, SEXTANT_LOWER_RIGHT as LOWER_RIGHT,
         SEXTANT_MIDDLE_LEFT as MIDDLE_LEFT, SEXTANT_MIDDLE_RIGHT as MIDDLE_RIGHT,
@@ -2058,7 +1751,7 @@ const SEXTANT_MATRIX: [u8; 60] = {
     ]
 };
 
-fn draw_sextant(buf: &mut Buf, wc: u32) {
+pub(super) fn draw_sextant(buf: &mut Buf, wc: u32) {
     debug_assert!((0x1fb00..=0x1fb3b).contains(&wc));
     let idx = (wc - 0x1fb00) as usize;
     let encoded = SEXTANT_MATRIX[idx];
@@ -2121,18 +1814,18 @@ fn octant_lower_right(buf: &mut Buf) {
 }
 
 /// The octants each of U+1CD00..U+1CDE5 fills, by bit.
-const OCTANT_UPPER_LEFT: u8 = 1 << 0;
-const OCTANT_MIDDLE_UP_LEFT: u8 = 1 << 1;
-const OCTANT_MIDDLE_DOWN_LEFT: u8 = 1 << 2;
-const OCTANT_LOWER_LEFT: u8 = 1 << 3;
-const OCTANT_UPPER_RIGHT: u8 = 1 << 4;
-const OCTANT_MIDDLE_UP_RIGHT: u8 = 1 << 5;
-const OCTANT_MIDDLE_DOWN_RIGHT: u8 = 1 << 6;
-const OCTANT_LOWER_RIGHT: u8 = 1 << 7;
+pub(super) const OCTANT_UPPER_LEFT: u8 = 1 << 0;
+pub(super) const OCTANT_MIDDLE_UP_LEFT: u8 = 1 << 1;
+pub(super) const OCTANT_MIDDLE_DOWN_LEFT: u8 = 1 << 2;
+pub(super) const OCTANT_LOWER_LEFT: u8 = 1 << 3;
+pub(super) const OCTANT_UPPER_RIGHT: u8 = 1 << 4;
+pub(super) const OCTANT_MIDDLE_UP_RIGHT: u8 = 1 << 5;
+pub(super) const OCTANT_MIDDLE_DOWN_RIGHT: u8 = 1 << 6;
+pub(super) const OCTANT_LOWER_RIGHT: u8 = 1 << 7;
 
 /// One entry per code point; foot checks in a debug build that no two are the
 /// same, which the tests do here.
-const OCTANT_MATRIX: [u8; 230] = {
+pub(super) const OCTANT_MATRIX: [u8; 230] = {
     use self::{
         OCTANT_LOWER_LEFT as LOWER_LEFT, OCTANT_LOWER_RIGHT as LOWER_RIGHT,
         OCTANT_MIDDLE_DOWN_LEFT as MIDDLE_DOWN_LEFT, OCTANT_MIDDLE_DOWN_RIGHT as MIDDLE_DOWN_RIGHT,
@@ -2511,7 +2204,7 @@ const OCTANT_MATRIX: [u8; 230] = {
     ]
 };
 
-fn draw_octant(buf: &mut Buf, wc: u32) {
+pub(super) fn draw_octant(buf: &mut Buf, wc: u32) {
     debug_assert!((0x1cd00..=0x1cde5).contains(&wc));
     let idx = (wc - 0x1cd00) as usize;
     let encoded = OCTANT_MATRIX[idx];
@@ -2551,7 +2244,7 @@ fn draw_octant(buf: &mut Buf, wc: u32) {
 
 /// foot's `draw_wedge_triangle`: the triangle of the wedge `wc`, its vertices
 /// on the cell's edges, halves and thirds, composited over the buffer.
-fn draw_wedge_triangle(buf: &mut Buf, wc: u32) {
+pub(super) fn draw_wedge_triangle(buf: &mut Buf, wc: u32) {
     let width = buf.width;
     let height = buf.height;
 
@@ -2599,7 +2292,7 @@ fn draw_wedge_triangle(buf: &mut Buf, wc: u32) {
 /// foot's `draw_wedge_triangle_inverted`: everything but the triangle. foot
 /// composites a white source `PIXMAN_OP_OUT` over the drawn triangle, which
 /// leaves each pixel's coverage inverted.
-fn draw_wedge_triangle_inverted(buf: &mut Buf, wc: u32) {
+pub(super) fn draw_wedge_triangle_inverted(buf: &mut Buf, wc: u32) {
     draw_wedge_triangle(buf, wc);
 
     for px in &mut buf.data {
@@ -2607,7 +2300,7 @@ fn draw_wedge_triangle_inverted(buf: &mut Buf, wc: u32) {
     }
 }
 
-fn draw_wedge_triangle_and_box(buf: &mut Buf, wc: u32) {
+pub(super) fn draw_wedge_triangle_and_box(buf: &mut Buf, wc: u32) {
     draw_wedge_triangle(buf, wc);
 
     let width = buf.width;
@@ -2622,39 +2315,39 @@ fn draw_wedge_triangle_and_box(buf: &mut Buf, wc: u32) {
     buf.rect(x1, y1, x2, y2);
 }
 
-fn draw_left_and_lower_one_eighth_block(buf: &mut Buf) {
+pub(super) fn draw_left_and_lower_one_eighth_block(buf: &mut Buf) {
     draw_left_one_eighth_block(buf);
     draw_lower_one_eighth_block(buf);
 }
 
-fn draw_left_and_upper_one_eighth_block(buf: &mut Buf) {
+pub(super) fn draw_left_and_upper_one_eighth_block(buf: &mut Buf) {
     draw_left_one_eighth_block(buf);
     draw_upper_one_eighth_block(buf);
 }
 
-fn draw_right_and_upper_one_eighth_block(buf: &mut Buf) {
+pub(super) fn draw_right_and_upper_one_eighth_block(buf: &mut Buf) {
     draw_right_one_eighth_block(buf);
     draw_upper_one_eighth_block(buf);
 }
 
-fn draw_right_and_lower_one_eighth_block(buf: &mut Buf) {
+pub(super) fn draw_right_and_lower_one_eighth_block(buf: &mut Buf) {
     draw_right_one_eighth_block(buf);
     draw_lower_one_eighth_block(buf);
 }
 
-fn draw_upper_and_lower_one_eighth_block(buf: &mut Buf) {
+pub(super) fn draw_upper_and_lower_one_eighth_block(buf: &mut Buf) {
     draw_upper_one_eighth_block(buf);
     draw_lower_one_eighth_block(buf);
 }
 
-fn draw_horizontal_one_eighth_1358_block(buf: &mut Buf) {
+pub(super) fn draw_horizontal_one_eighth_1358_block(buf: &mut Buf) {
     draw_upper_one_eighth_block(buf);
     draw_horizontal_one_eighth_block_3(buf);
     draw_horizontal_one_eighth_block_5(buf);
     draw_lower_one_eighth_block(buf);
 }
 
-fn draw_right_one_quarter_block(buf: &mut Buf) {
+pub(super) fn draw_right_one_quarter_block(buf: &mut Buf) {
     buf.rect(
         buf.width - round(f64::from(buf.width) / 4.0),
         0,
@@ -2663,7 +2356,7 @@ fn draw_right_one_quarter_block(buf: &mut Buf) {
     );
 }
 
-fn draw_right_three_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_right_three_eighths_block(buf: &mut Buf) {
     buf.rect(
         buf.width - round(3.0 * f64::from(buf.width) / 8.0),
         0,
@@ -2672,7 +2365,7 @@ fn draw_right_three_eighths_block(buf: &mut Buf) {
     );
 }
 
-fn draw_right_five_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_right_five_eighths_block(buf: &mut Buf) {
     buf.rect(
         buf.width - round(5.0 * f64::from(buf.width) / 8.0),
         0,
@@ -2681,7 +2374,7 @@ fn draw_right_five_eighths_block(buf: &mut Buf) {
     );
 }
 
-fn draw_right_three_quarters_block(buf: &mut Buf) {
+pub(super) fn draw_right_three_quarters_block(buf: &mut Buf) {
     buf.rect(
         buf.width - round(3.0 * f64::from(buf.width) / 4.0),
         0,
@@ -2690,7 +2383,7 @@ fn draw_right_three_quarters_block(buf: &mut Buf) {
     );
 }
 
-fn draw_right_seven_eighths_block(buf: &mut Buf) {
+pub(super) fn draw_right_seven_eighths_block(buf: &mut Buf) {
     buf.rect(
         buf.width - round(7.0 * f64::from(buf.width) / 8.0),
         0,
@@ -2701,7 +2394,7 @@ fn draw_right_seven_eighths_block(buf: &mut Buf) {
 
 /// foot's `draw_glyph`: `wc` into the buffer. A code point in the ranges with
 /// no drawing (U+1FB8C..U+1FB99) leaves it blank, as foot's switch does.
-fn draw_glyph(buf: &mut Buf, wc: u32) {
+pub(super) fn draw_glyph(buf: &mut Buf, wc: u32) {
     match wc {
         0x2500 => draw_box_drawings_light_horizontal(buf),
         0x2501 => draw_box_drawings_heavy_horizontal(buf),
@@ -2970,7 +2663,3 @@ pub fn glyph(wc: u32, metrics: CellMetrics, scale: f32) -> Glyph {
         color: false,
     }
 }
-
-#[cfg(test)]
-#[path = "box_drawing_tests.rs"]
-mod tests;

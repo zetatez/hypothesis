@@ -1162,7 +1162,7 @@ foot:
    ``tweak.box-drawing-solid-shades``.  The glyphs are freed with the fonts (``term_set_fonts``).
 
 ST-RS:
-   ``box_drawing.rs`` ``glyph`` is the same drawing, into 8-bit coverage always, ST-RS antialiasing
+   ``box_drawing/glyphs.rs`` ``glyph`` is the same drawing, into 8-bit coverage always, ST-RS antialiasing
    every glyph: the ``a1`` paths set full-coverage pixels, which is what their 1-bit image composites
    to.  The trapezoids and triangles are rasterized by sampling the grid pixman samples an 8-bit mask's
    edges on, 15 rows of 17 points a pixel, so a pixel on an edge can sit a level off pixman's.  The
