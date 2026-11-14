@@ -1,12 +1,12 @@
 //! DCS (Device Control String) dispatch.
 //!
-//! Ported from foot's `dcs.c`, trimmed to ST/RS's scope: synchronized output
+//! Ported from foot's `dcs.c`, trimmed to Hypothesis's scope: synchronized output
 //! (DCS `= 1 s` / `= 2 s`), DECRQSS (`$ q`) and XTGETTCAP (`+ q`, answered from
-//! the capability table built from `terminfo/st-rs.info`). foot also handles
+//! the capability table built from `terminfo/hypothesis.info`). foot also handles
 //! sixel (`q`), which stays out of scope.
 //!
 //! foot routes DCS by storing a pair of function pointers (`put`/`unhook`) at
-//! hook time, keyed on the intermediate byte(s) + final byte. ST/RS records the
+//! hook time, keyed on the intermediate byte(s) + final byte. Hypothesis records the
 //! equivalent [`DcsHandler`] tag instead and dispatches on it at unhook.
 
 use std::fmt::Write as _;
@@ -66,7 +66,7 @@ impl Terminal {
     /// per handler: `decrqss_put` (dcs.c) hard-caps DECRQSS at 2 bytes (its only
     /// valid queries are `r`, `m` and ` q`), while `xtgettcap_put` grows without
     /// a bound so a long multi-cap `+ q a;b;c;...` request - e.g. tmux probing
-    /// many terminfo caps in one query - arrives whole. ST/RS keeps DECRQSS at 2
+    /// many terminfo caps in one query - arrives whole. Hypothesis keeps DECRQSS at 2
     /// bytes and caps XTGETTCAP at [`DCS_MAX`]: a probe is far smaller, and an
     /// unterminated one must not pin the heap. The buffer is cleared per
     /// passthrough in `dcs_hook`/`dcs_unhook`, as in foot.
@@ -113,7 +113,7 @@ impl Terminal {
 
     /// Answer a DECRQSS request (`DCS $ q <setting> ST`) for the named setting's
     /// current value. Mirrors foot's `decrqss_unhook`: a valid request replies
-    /// `DCS 1 $ r <value> ST`, an unrecognised one `DCS 0 $ r ST`. ST/RS answers
+    /// `DCS 1 $ r <value> ST`, an unrecognised one `DCS 0 $ r ST`. Hypothesis answers
     /// DECSTBM (`r`), SGR (`m`) and DECSCUSR (` q`).
     fn decrqss_reply(&mut self) {
         match self.vt.dcs.as_slice() {
@@ -198,7 +198,7 @@ impl Terminal {
     /// known capability replies `DCS 1 + r <hexname>[=<hexvalue>] ST` (boolean
     /// caps omit the value), an unknown one `DCS 0 + r <hexname> ST`. Ported from
     /// foot's `xtgettcap_unhook`/`xtgettcap_reply`; the capability set comes from
-    /// `lookup_capability` (the table generated from `terminfo/st-rs.info`).
+    /// `lookup_capability` (the table generated from `terminfo/hypothesis.info`).
     fn xtgettcap_reply(&mut self) {
         // An empty payload is not a name: `split` would yield one empty slice and
         // reply to it as an unknown capability. Answered before the take below,
@@ -220,7 +220,7 @@ impl Terminal {
         //
         // NOTE: foot has no such buffer to keep - `dcs_unhook` `free()`s
         // `vt.dcs.data` outright and `dcs_hook` asserts it NULL on the way in.
-        // ST/RS holds the capacity across sequences instead, which is why this
+        // Hypothesis holds the capacity across sequences instead, which is why this
         // needs restoring rather than matching foot and dropping it.
         let data = std::mem::take(&mut self.vt.dcs);
         for hex_name in data.split(|&b| b == b';') {
@@ -233,10 +233,10 @@ impl Terminal {
             match String::from_utf8(bytes).ok() {
                 // foot's terminfo generator adds XTGETTCAP-only pseudo-caps that
                 // are not standard terminfo entries (so they are absent from
-                // ST/RS's generated table): TN/name (the terminal/entry name) and
+                // Hypothesis's generated table): TN/name (the terminal/entry name) and
                 // query-os-name. foot bakes query-os-name at *build* time
                 // (generate-builtin-terminfo.py -> `os.uname().sysname`),
-                // reporting the build machine's OS; ST/RS answers it from `uname`
+                // reporting the build machine's OS; Hypothesis answers it from `uname`
                 // at run-time - the running OS. port.rst: xtgettcap-os-name-runtime.
                 Some(name) => match special_capability(&name) {
                     Some(value) => self.xtgettcap_send(hex_name, Some(&value)),
@@ -298,8 +298,8 @@ impl Terminal {
 /// boolean capability, `Some(value)` for a string/number capability, or `None`
 /// if unsupported.
 ///
-/// The table is *generated* at build time from `terminfo/st-rs.info` (the single
-/// source of truth for ST/RS's advertised capabilities; see `build.rs`).
+/// The table is *generated* at build time from `terminfo/hypothesis.info` (the single
+/// source of truth for Hypothesis's advertised capabilities; see `build.rs`).
 /// Deriving it from the terminfo keeps the two in sync - a hand-maintained
 /// subset is exactly what once dropped `RGB`/`Tc` and broke 24-bit colour under
 /// tmux.
@@ -316,7 +316,7 @@ fn lookup_capability(name: &str) -> Option<&'static str> {
 /// anything else (deferred to the generated table).
 fn special_capability(name: &str) -> Option<String> {
     match name {
-        "TN" | "name" => Some("st-rs".to_string()),
+        "TN" | "name" => Some("hypothesis".to_string()),
         "query-os-name" => Some(os_sysname()),
         _ => None,
     }

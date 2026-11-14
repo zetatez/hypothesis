@@ -54,7 +54,7 @@ fn terminate_hangs_up_running_child_promptly() {
         Some(&["sleep".into(), "30".into()]),
         false,
         None,
-        OsStr::new("st-rs"),
+        OsStr::new("hypothesis"),
     ) else {
         return; // no PTY available in this environment
     };
@@ -80,7 +80,7 @@ fn terminate_is_noop_for_already_exited_child() {
         Some(&["true".into()]),
         false,
         None,
-        OsStr::new("st-rs"),
+        OsStr::new("hypothesis"),
     ) else {
         return;
     };
@@ -146,7 +146,7 @@ fn child_env_working_directory_overrides_cwd() {
         &mut cmd,
         OsStr::new("/bin/sh"),
         Some(dir),
-        OsStr::new("st-rs"),
+        OsStr::new("hypothesis"),
     );
     assert_eq!(cmd.get_current_dir(), Some(dir));
     let pwd = cmd
@@ -158,7 +158,7 @@ fn child_env_working_directory_overrides_cwd() {
 
 #[test]
 fn child_env_term_is_configurable() {
-    // TERM defaults to st-rs but `-t`/`--term` (foot's conf->term) overrides it.
+    // TERM defaults to hypothesis but `-t`/`--term` (foot's conf->term) overrides it.
     let mut cmd = Command::new("/bin/sh");
     set_child_env(
         &mut cmd,
@@ -180,8 +180,8 @@ fn terminfo_pin_treats_empty_as_unset() {
     assert_eq!(resolve_terminfo_path(None), None);
     assert_eq!(resolve_terminfo_path(Some("")), None);
     assert_eq!(
-        resolve_terminfo_path(Some("/opt/st-rs/share/terminfo")),
-        Some("/opt/st-rs/share/terminfo")
+        resolve_terminfo_path(Some("/opt/hypothesis/share/terminfo")),
+        Some("/opt/hypothesis/share/terminfo")
     );
 }
 
@@ -198,7 +198,7 @@ fn login_shell_prefixes_arg0() {
 #[test]
 fn make_winsize_reports_text_area_pixels() {
     // foot's tiocswinsz fills the pixel fields with cols*cell_width by
-    // rows*cell_height; ST/RS used to leave them 0.
+    // rows*cell_height; Hypothesis used to leave them 0.
     let ws = make_winsize(24, 80, 8, 16);
     assert_eq!((ws.ws_col, ws.ws_row), (80, 24));
     assert_eq!(ws.ws_xpixel, 80 * 8);
@@ -217,7 +217,7 @@ fn spawn_winsize_pixels_reach_kernel() {
         Some(&["sleep".into(), "30".into()]),
         false,
         None,
-        OsStr::new("st-rs"),
+        OsStr::new("hypothesis"),
     ) else {
         return; // no PTY available in this environment
     };
@@ -233,9 +233,14 @@ fn spawn_winsize_pixels_reach_kernel() {
 #[test]
 fn child_env_terminfo_matches_pin() {
     // set_child_env sets TERMINFO exactly when a path was baked in (None in a
-    // plain build, so no TERMINFO; Some when built with ST_RS_TERMINFO_PATH).
+    // plain build, so no TERMINFO; Some when built with HYPOTHESIS_TERMINFO_PATH).
     let mut cmd = Command::new("/bin/sh");
-    set_child_env(&mut cmd, OsStr::new("/bin/sh"), None, OsStr::new("st-rs"));
+    set_child_env(
+        &mut cmd,
+        OsStr::new("/bin/sh"),
+        None,
+        OsStr::new("hypothesis"),
+    );
     let terminfo = cmd
         .get_envs()
         .find_map(|(key, value)| (key == OsStr::new("TERMINFO")).then_some(value))

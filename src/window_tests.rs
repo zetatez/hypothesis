@@ -154,7 +154,7 @@ fn a_hung_up_ptmx_stops_waking_the_loop_while_paused() {
         Some(&["true".into()]),
         false,
         None,
-        "st-rs".as_ref(),
+        "hypothesis".as_ref(),
     ) else {
         return; // no PTY available in this environment
     };
@@ -262,7 +262,7 @@ fn grid_pointer_shape_is_ibeam_by_default() {
 
     // M-WIN-1: an explicit `default`/`arrow` OSC-22 cursor (Some(Default)) is a
     // resolvable user cursor, so foot shows the arrow BEFORE the grabbed I-beam
-    // branch - even while grabbed. (Previously st-rs folded it into "no request"
+    // branch - even while grabbed. (Previously hypothesis folded it into "no request"
     // and the grab I-beam won, the opposite of foot.)
     assert_eq!(
         grid_pointer_shape(Some(Default), 1, false, true, false),
@@ -313,7 +313,7 @@ fn pointer_shape_version_gate_matches_foot() {
     );
 
     // A v1 shape is unaffected, and with no manager at all (version 0) even that
-    // falls to grid logic - ST-RS has no XCURSOR fall-back to set it with.
+    // falls to grid logic - Hypothesis has no XCURSOR fall-back to set it with.
     assert_eq!(grid_pointer_shape(Some(Wait), 1, false, true, false), Wait);
     assert_eq!(grid_pointer_shape(Some(Wait), 0, false, true, false), Text);
 
@@ -1064,7 +1064,7 @@ fn run_incremental_frames(opts: Frames) {
     // usable font it returns having checked nothing, and passes - libtest offers
     // no way to report a skip, and failing instead would make the suite depend on
     // what fonts the machine happens to have. `font_gated_tests_are_not_silently_skipped`
-    // turns that skip into a failure under STRS_REQUIRE_FONT, so a suite told to
+    // turns that skip into a failure under HYPOTHESIS_REQUIRE_FONT, so a suite told to
     // expect a font says whether this ran rather than leaving it to be checked.
     let Ok(font) = Font::load(&crate::args::FontSpec::default(), 16.0) else {
         return;

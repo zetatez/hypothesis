@@ -17,7 +17,7 @@ use std::collections::HashSet;
 ///
 /// `None` means "assume the primary face covers every code point": the font-free
 /// default used by the headless/test paths, under which the decision reduces to
-/// ST/RS's original behavior (always pre-compose on a width match). Production
+/// Hypothesis's original behavior (always pre-compose on a width match). Production
 /// installs a real set right after the font loads.
 #[derive(Default, Debug)]
 pub struct PrecomposeCoverage {

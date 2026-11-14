@@ -307,7 +307,7 @@ impl Workers {
         //
         // A spawn that fails leaves the pool at the threads already started
         // rather than propagating. foot logs the `thrd_create` error and fails
-        // `term_init` outright, which ST/RS cannot do as cheaply here - and does
+        // `term_init` outright, which Hypothesis cannot do as cheaply here - and does
         // not need to: a smaller pool paints the same pixels, and a pool of none
         // is foot's own `workers.count == 0` branch. What is *not* an option is
         // panicking, which would drop the handles of the threads already started
@@ -318,7 +318,7 @@ impl Workers {
             .map_while(|id| {
                 let shared = Arc::clone(&shared);
                 std::thread::Builder::new()
-                    .name(format!("st-rs:render:{id}"))
+                    .name(format!("hypothesis:render:{id}"))
                     .spawn(move || run_worker(&shared))
                     .ok()
             })
@@ -366,7 +366,7 @@ impl Workers {
     pub fn post_task(&mut self, task: Box<dyn Task>) {
         // A pool of none would leave the job queued and the wait below hanging
         // on it. foot's caller tests `workers.count > 0` before posting, and so
-        // does ST/RS's.
+        // does Hypothesis's.
         debug_assert!(self.count() > 0, "no thread to run the job");
         {
             let q = &mut *lock(&self.shared.queue);
@@ -434,7 +434,7 @@ impl Workers {
     /// The pool the configuration asks for.
     ///
     /// foot's `workers.count` comes from `[main] workers=` in foot.ini,
-    /// defaulting to `sysconf(_SC_NPROCESSORS_ONLN)` (`config.c`). ST/RS takes
+    /// defaulting to `sysconf(_SC_NPROCESSORS_ONLN)` (`config.c`). Hypothesis takes
     /// it from `render_workers` in `config/user.rs` and defaults the same way -
     /// `available_parallelism` is that call, minus the cgroup and affinity
     /// blindness foot's has.
@@ -786,7 +786,7 @@ fn run_worker(shared: &Shared) {
     // Every signal blocked on the worker, foot's `sigfillset` +
     // `pthread_sigmask(SIG_SETMASK, ..)` at the head of `render_worker_thread`:
     // a process-directed signal is then delivered to the main thread, which is
-    // where the event loop that would act on it runs. ST/RS installs no handler
+    // where the event loop that would act on it runs. Hypothesis installs no handler
     // of its own today, so this only decides which thread a default-disposition
     // signal interrupts - but it is what makes the answer "the main one" for
     // whatever handler is added next.

@@ -20,28 +20,28 @@
 //!
 //! Settings are read from the environment, each with a default:
 //!
-//! - `STRS_BENCH_GRIDS`: grids as `COLSxROWS`, each optionally `@SCALE`, an
+//! - `HYPOTHESIS_BENCH_GRIDS`: grids as `COLSxROWS`, each optionally `@SCALE`, an
 //!   integer output scale, which multiplies the font size as it does a window's
 //!   (a fractional scale takes the viewport path, which this does not model); comma
 //!   separated (`80x24,200x50,202x48@2`, the last a 3840x2160 display at 2x,
 //!   with the usual 19x45 px cell at 32 px).
-//! - `STRS_BENCH_WORKERS`: render thread counts, comma separated, where
+//! - `HYPOTHESIS_BENCH_WORKERS`: render thread counts, comma separated, where
 //!   `default` is what the configuration gives (`0,default`).
-//! - `STRS_BENCH_BUFFERS`: buffers in rotation, comma separated (`1`). One is a
+//! - `HYPOTHESIS_BENCH_BUFFERS`: buffers in rotation, comma separated (`1`). One is a
 //!   compositor that releases each buffer before the next frame, so the frame
 //!   reuses it in place. Two is one that holds on to the last frame, so each
 //!   target is restored rect-wise from it (age 1), and three or more restore the
 //!   whole frame.
-//! - `STRS_BENCH_WORKLOADS`: workload names, comma separated (all of them).
-//! - `STRS_BENCH_FRAMES`: frames per case (`200`).
-//! - `STRS_BENCH_FONT_PX`: logical font size in pixels (`16`, a 10x23 px cell
+//! - `HYPOTHESIS_BENCH_WORKLOADS`: workload names, comma separated (all of them).
+//! - `HYPOTHESIS_BENCH_FRAMES`: frames per case (`200`).
+//! - `HYPOTHESIS_BENCH_FONT_PX`: logical font size in pixels (`16`, a 10x23 px cell
 //!   with the usual monospace fonts at 1x).
-//! - `STRS_BENCH_PACE_US`: an untimed sleep after each frame (`0`). A running
+//! - `HYPOTHESIS_BENCH_PACE_US`: an untimed sleep after each frame (`0`). A running
 //!   terminal composes at most once a refresh, so its render threads are asleep
 //!   and its caches cooler when a frame starts than back-to-back frames leave
 //!   them; `16667` paces frames as 60 Hz does.
-//! - `STRS_BENCH_FILE`: a byte stream replayed as one more workload (`file`),
-//!   cut into frames of `STRS_BENCH_CHUNK` bytes (`65536`), e.g. a `script(1)`
+//! - `HYPOTHESIS_BENCH_FILE`: a byte stream replayed as one more workload (`file`),
+//!   cut into frames of `HYPOTHESIS_BENCH_CHUNK` bytes (`65536`), e.g. a `script(1)`
 //!   capture of an editor session.
 //!
 //! Each case runs its frames twice on one terminal. The first pass rasterizes
@@ -850,17 +850,19 @@ struct Settings {
     workloads: Vec<&'static Workload>,
     frames: usize,
     pace: Duration,
-    /// The bytes of `STRS_BENCH_FILE`, already cut into frames.
+    /// The bytes of `HYPOTHESIS_BENCH_FILE`, already cut into frames.
     file: Option<Vec<Vec<u8>>>,
     font_px: Option<f32>,
 }
 
 impl Settings {
     fn from_env() -> Self {
-        let names = env_list("STRS_BENCH_WORKLOADS", "", str::to_owned);
-        let chunk = env_num("STRS_BENCH_CHUNK").unwrap_or(65536_usize).max(1);
+        let names = env_list("HYPOTHESIS_BENCH_WORKLOADS", "", str::to_owned);
+        let chunk = env_num("HYPOTHESIS_BENCH_CHUNK")
+            .unwrap_or(65536_usize)
+            .max(1);
         Self {
-            grids: env_list("STRS_BENCH_GRIDS", "80x24,200x50,202x48@2", |s| {
+            grids: env_list("HYPOTHESIS_BENCH_GRIDS", "80x24,200x50,202x48@2", |s| {
                 let (dims, scale) = s.split_once('@').unwrap_or((s, "1"));
                 let (cols, rows, scale) = dims
                     .split_once('x')
@@ -868,35 +870,39 @@ impl Settings {
                         Some((c.parse().ok()?, r.parse().ok()?, scale.parse().ok()?))
                     })
                     .filter(|&(c, r, k): &(i32, i32, i32)| c > 0 && r > 1 && k > 0)
-                    .unwrap_or_else(|| panic!("STRS_BENCH_GRIDS: not COLSxROWS[@SCALE]: {s}"));
+                    .unwrap_or_else(|| {
+                        panic!("HYPOTHESIS_BENCH_GRIDS: not COLSxROWS[@SCALE]: {s}")
+                    });
                 Grid {
                     cols,
                     rows,
                     scale_120: scale * SCALE_UNIT,
                 }
             }),
-            workers: env_list("STRS_BENCH_WORKERS", "0,default", |s| {
-                (s != "default").then(|| s.parse().expect("STRS_BENCH_WORKERS: not a count"))
+            workers: env_list("HYPOTHESIS_BENCH_WORKERS", "0,default", |s| {
+                (s != "default").then(|| s.parse().expect("HYPOTHESIS_BENCH_WORKERS: not a count"))
             }),
-            buffers: env_list("STRS_BENCH_BUFFERS", "1", |s| {
+            buffers: env_list("HYPOTHESIS_BENCH_BUFFERS", "1", |s| {
                 s.parse()
                     .ok()
                     .filter(|&n| n > 0)
-                    .expect("STRS_BENCH_BUFFERS: not a count above zero")
+                    .expect("HYPOTHESIS_BENCH_BUFFERS: not a count above zero")
             }),
             workloads: WORKLOADS
                 .iter()
                 .filter(|w| names.is_empty() || names.iter().any(|n| n == w.name))
                 .collect(),
-            frames: env_num("STRS_BENCH_FRAMES").unwrap_or(200_usize).max(1),
-            pace: Duration::from_micros(env_num("STRS_BENCH_PACE_US").unwrap_or(0)),
-            file: std::env::var("STRS_BENCH_FILE").ok().map(|path| {
-                let bytes =
-                    std::fs::read(&path).unwrap_or_else(|e| panic!("STRS_BENCH_FILE: {path}: {e}"));
-                assert!(!bytes.is_empty(), "STRS_BENCH_FILE: {path}: empty");
+            frames: env_num("HYPOTHESIS_BENCH_FRAMES")
+                .unwrap_or(200_usize)
+                .max(1),
+            pace: Duration::from_micros(env_num("HYPOTHESIS_BENCH_PACE_US").unwrap_or(0)),
+            file: std::env::var("HYPOTHESIS_BENCH_FILE").ok().map(|path| {
+                let bytes = std::fs::read(&path)
+                    .unwrap_or_else(|e| panic!("HYPOTHESIS_BENCH_FILE: {path}: {e}"));
+                assert!(!bytes.is_empty(), "HYPOTHESIS_BENCH_FILE: {path}: empty");
                 bytes.chunks(chunk).map(<[u8]>::to_vec).collect()
             }),
-            font_px: env_num("STRS_BENCH_FONT_PX"),
+            font_px: env_num("HYPOTHESIS_BENCH_FONT_PX"),
         }
     }
 }

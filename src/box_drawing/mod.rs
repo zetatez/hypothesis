@@ -15,7 +15,7 @@
 //! overhangs was repainted whole on every rewrite.
 //!
 //! foot draws into a pixman image, `a1` for a font rendered without
-//! antialiasing and `a8` otherwise; ST/RS antialiases every glyph, so the
+//! antialiasing and `a8` otherwise; Hypothesis antialiases every glyph, so the
 //! buffer here is always 8-bit coverage, and the `a1` paths - the shades'
 //! checker patterns, the arcs drawn without supersampling - set full-coverage
 //! pixels in it, which is what their 1-bit image composites to. The pixman

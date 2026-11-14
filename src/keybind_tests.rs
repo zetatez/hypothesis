@@ -18,7 +18,7 @@ fn mods_or_and_contains() {
 
 /// The built-in bindings, with no `config/user.rs` layered over them.
 ///
-/// The tests below pin what ST/RS ships, so they have to name the built-ins
+/// The tests below pin what Hypothesis ships, so they have to name the built-ins
 /// rather than take whatever [`Bindings::resolve`] hands back: `resolve` folds
 /// in the compile-time overrides, and a tree holding a `config/user.rs` that
 /// rebinds an action (`config/user.rs.example` drops the media keys from copy
@@ -35,12 +35,31 @@ fn defaults_resolve_to_builtins() {
     let b = builtin_bindings();
     assert_eq!(b.copy.len(), 2); // Ctrl+Shift+c + XF86Copy
     assert_eq!(b.paste.len(), 2); // Ctrl+Shift+v + XF86Paste
-    assert_eq!(b.font_increase.len(), 3);
-    assert_eq!(b.font_decrease.len(), 3);
-    assert_eq!(b.font_reset.len(), 2); // Ctrl+0 + Ctrl+KP_0
+    assert_eq!(b.font_increase.len(), 5); // Ctrl+= / Ctrl++ / Ctrl+KP_Add + st Ctrl+Shift+Page_Up / K
+    assert_eq!(b.font_decrease.len(), 5); // Ctrl+- / Ctrl+_ / Ctrl+KP_Subtract + st Ctrl+Shift+Page_Down / J
+    assert_eq!(b.font_reset.len(), 4); // Ctrl+0 / Ctrl+KP_0 + st Ctrl+Shift+Home / O
     assert_eq!(b.block_select_mod, Mods::CTRL);
     assert_eq!(b.open_url_mod, Mods::CTRL);
     assert_eq!(b.mouse_override_mod, Mods::SHIFT);
+}
+
+#[test]
+fn st_zoom_shortcuts_resolve() {
+    // st's TERMMOD (Ctrl+Shift) zoom set: Page_Up/K in, Page_Down/J out,
+    // Home/O reset. They are additive to foot's Ctrl+=/-/0, so both styles work.
+    let b = builtin_bindings();
+    let cs = Mods::CTRL.or(Mods::SHIFT);
+    for key in [keysyms::KEY_Prior, keysyms::KEY_k, keysyms::KEY_K] {
+        assert!(list_matches(b.font_increase, cs, key), "zoom-in {key:#x}");
+    }
+    for key in [keysyms::KEY_Next, keysyms::KEY_j, keysyms::KEY_J] {
+        assert!(list_matches(b.font_decrease, cs, key), "zoom-out {key:#x}");
+    }
+    for key in [keysyms::KEY_Home, keysyms::KEY_o, keysyms::KEY_O] {
+        assert!(list_matches(b.font_reset, cs, key), "zoom-reset {key:#x}");
+    }
+    // Ctrl+Shift+K no longer reaches the application as a plain byte sequence.
+    assert!(!list_matches(b.font_increase, Mods::CTRL, keysyms::KEY_k));
 }
 
 #[test]
@@ -136,7 +155,7 @@ mod user_example {
 fn user_rs_example_template_resolves() {
     let cfg = user_example::config();
     // Non-binding fields the template sets still round-trip (type + value).
-    assert_eq!(cfg.title, Some("st-rs"));
+    assert_eq!(cfg.title, Some("hypothesis"));
     assert_eq!(cfg.geometry, Some((700, 500)));
     assert!(cfg.ansi_colors.is_some());
     assert_eq!(cfg.visual_bell, Some(false)); // template mirrors foot's default (off)
@@ -176,7 +195,7 @@ fn user_rs_example_template_resolves() {
     assert!(cfg.underline_thickness.is_none());
     assert_eq!(cfg.beam_thickness, Some(1.5)); // foot's cursor.beam-thickness
     assert!(cfg.cursor_underline_thickness.is_none());
-    assert_eq!(cfg.font_size_adjustment, Some(0.5)); // foot default step
+    // Zoom steps by one device pixel (st's `zoom`), not a configurable point step.
     // Explicit per-style font faces: unset by default (auto-derived from `font`).
     assert!(cfg.font_bold.is_none());
     assert!(cfg.font_italic.is_none());
@@ -195,9 +214,9 @@ fn user_rs_example_template_resolves() {
         keysyms::KEY_v
     ));
     assert_eq!(b.paste_primary.len(), 2);
-    assert_eq!(b.font_increase.len(), 3);
-    assert_eq!(b.font_decrease.len(), 3);
-    assert_eq!(b.font_reset.len(), 2);
+    assert_eq!(b.font_increase.len(), 5);
+    assert_eq!(b.font_decrease.len(), 5);
+    assert_eq!(b.font_reset.len(), 4);
     assert_eq!(b.block_select_mod, Mods::CTRL);
     assert_eq!(b.open_url_mod, Mods::CTRL);
     assert_eq!(b.mouse_override_mod, Mods::SHIFT);

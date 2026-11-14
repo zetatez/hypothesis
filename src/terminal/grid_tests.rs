@@ -166,7 +166,7 @@ fn resize_truncates_underline_ranges() {
 #[test]
 fn fresh_grid_and_resize_match_foot_dirty_clean() {
     // foot's grid_row_alloc(initialize=true): a fresh row is dirty=false with
-    // cells clean=true. ST/RS used to make it dirty=true / clean=false.
+    // cells clean=true. Hypothesis used to make it dirty=true / clean=false.
     let grid = Grid::new(3, 10);
     for r in 0..3 {
         assert!(!grid.rows[r].dirty, "fresh row not dirty");
@@ -235,7 +235,7 @@ fn ring_is_a_power_of_two_above_the_screen() {
 fn slots_past_the_screen_start_uninitialized() {
     // foot leaves them NULL and allocates `initialize=false` when they rotate in,
     // so their cells carry clean=false - unlike the screen's, allocated
-    // `initialize=true`. ST/RS allocates both up front, with the same split.
+    // `initialize=true`. Hypothesis allocates both up front, with the same split.
     let grid = Grid::new(3, 4);
     for (id, row) in grid.rows.iter().enumerate() {
         let clean = row.cells.iter().all(|c| c.attrs.clean());

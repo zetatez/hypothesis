@@ -35,7 +35,7 @@ pub enum KeyAction {
 /// the [`Terminal`](crate::terminal::Terminal) at the press.
 ///
 /// foot hands its key path the `struct terminal` itself and reads these fields
-/// straight off it (`keymap_lookup` and `key_press_release`, `input.c`). ST/RS
+/// straight off it (`keymap_lookup` and `key_press_release`, `input.c`). Hypothesis
 /// cannot: the [`Keyboard`] is borrowed mutably out of the same `State` that
 /// owns the terminal, so a `Copy` snapshot stands in for foot's pointer. Keeping
 /// them one named bundle also means a row of same-typed `bool` arguments cannot
@@ -200,9 +200,21 @@ impl Keyboard {
             xkb::KEYMAP_FORMAT_TEXT_V1,
             xkb::KEYMAP_COMPILE_NO_FLAGS,
         ) {
-            self.virtual_modifiers = virtual_modifier_mask(&keymap);
-            self.state = Some(xkb::State::new(&keymap));
+            self.set_keymap(&keymap);
         }
+    }
+
+    /// The xkb context this keyboard compiles keymaps in. The X11 backend uses
+    /// it to build the server's keymap through `libxkbcommon-x11`.
+    pub fn context(&self) -> &xkb::Context {
+        &self.context
+    }
+
+    /// Adopt an already-compiled keymap (the X11 backend's server keymap, or a
+    /// Wayland one built elsewhere) and start a fresh state on it.
+    pub fn set_keymap(&mut self, keymap: &xkb::Keymap) {
+        self.virtual_modifiers = virtual_modifier_mask(keymap);
+        self.state = Some(xkb::State::new(keymap));
     }
 
     /// Whether the keymap flags `wl_keycode` as auto-repeating

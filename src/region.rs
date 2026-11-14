@@ -2,7 +2,7 @@
 //!
 //! foot gets this from pixman - it accumulates per-cell and scroll damage into a
 //! `pixman_region32_t` and emits one `wl_surface_damage_buffer` per
-//! `pixman_region32_rectangles()` box (`render.c`). ST/RS has no pixman, so this
+//! `pixman_region32_rectangles()` box (`render.c`). Hypothesis has no pixman, so this
 //! is a port of the parts foot uses: `pixman_region_init_rects` -> `validate`
 //! ([`coalesce_rects`]), `pixman_region32_union` ([`union_two`]),
 //! `pixman_region32_union_rect` ([`union_rect`]) and

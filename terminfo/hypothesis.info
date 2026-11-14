@@ -1,8 +1,8 @@
-# ST/RS's terminfo. The source of truth for both the installed entry (tic, via
+# Hypothesis's terminfo. The source of truth for both the installed entry (tic, via
 # `make install`) and the compiled-in XTGETTCAP table (build.rs parses the caps
 # below into terminal/dcs.rs::lookup_capability). Self-contained (no use=).
-st-rs|st-rs terminal emulator,
-	TN=st-rs,
+hypothesis|hypothesis terminal emulator,
+	TN=hypothesis,
 	Co#256,
 	RGB#8,
 	am,
@@ -273,4 +273,4 @@ st-rs|st-rs terminal emulator,
 	setrgbf=\E[38:2::%p1%d:%p2%d:%p3%dm,
 	smxx=\E[9m,
 	xm=\E[<%i%p3%d;%p1%d;%p2%d;%?%p4%tM%em%;,
-	xr=\EP>\\|st-rs\\([0-9]+\\.[0-9]+\\.[0-9]+\\)\E\\\\,
+	xr=\EP>\\|hypothesis\\([0-9]+\\.[0-9]+\\.[0-9]+\\)\E\\\\,

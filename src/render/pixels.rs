@@ -23,9 +23,15 @@ pub fn rgb(c: u32) -> (u32, u32, u32) {
 }
 
 /// Alpha-blend `src` over `dst` (both 0-255) with coverage `alpha` (0-255).
+///
+/// Division by 255 is the shift-add form (`x / 255 == (x + 1 + (x >> 8)) >> 8`
+/// for every `x` a blend can produce, `0..=65025`): the divider was the only
+/// instruction in this helper that the compiler could not keep in a register,
+/// and it sits under every glyph pixel of a blended row.
 #[inline]
 pub fn blend(dst: u32, src: u32, alpha: u32) -> u32 {
-    (src * alpha + dst * (255 - alpha)) / 255
+    let sum = src * alpha + dst * (255 - alpha);
+    (sum + 1 + (sum >> 8)) >> 8
 }
 
 /// Composite one row of glyph pixels over one row of the buffer. `src` yields
@@ -86,7 +92,7 @@ pub fn flash_overlay(buf: &mut [u8]) {
     // foot's config.c [colors-dark] defaults (kept when `config/user.rs` leaves
     // `flash_color`/`flash_alpha` `None`): flash = 0x7f_7f_00, flash_alpha = 0x7fff.
     // foot stores the alpha as 16-bit and composites it at full precision (the
-    // `render_overlay` single-pixel buffer); ST/RS blends in software with 8-bit
+    // `render_overlay` single-pixel buffer); Hypothesis blends in software with 8-bit
     // coverage, so scale 16->8 by rounding, `round(a * 255 / 0xffff)`. A plain
     // `>> 8` would floor any alpha below 0x0100 to 0, silently dropping a faint
     // configured flash that foot would still show (0x7fff still maps to 0x7f).

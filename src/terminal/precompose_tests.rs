@@ -7,7 +7,7 @@ use super::*;
 #[test]
 fn coverage_default_assumes_everything_present() {
     // No font installed: every code point counts as covered, so the decision is
-    // width-only (always pre-compose) - ST/RS's original behavior.
+    // width-only (always pre-compose) - Hypothesis's original behavior.
     let cov = PrecomposeCoverage::default();
     assert!(cov.use_precomposed('e', '\u{0301}', '\u{00e9}'));
 }

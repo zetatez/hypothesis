@@ -68,6 +68,8 @@ impl Screen {
 #[derive(Debug)]
 struct Image {
     id: u32,
+    /// The client's image number (`I`), if the image was created with one.
+    number: Option<u32>,
     width: i32,
     height: i32,
     /// Insertion order, used to evict the least recently added undisplayed image.
@@ -118,11 +120,18 @@ struct Placement {
 struct Control {
     action: Option<u8>,
     id: Option<u32>,
+    /// Image number (`I`): non-unique, resolved to the newest image carrying it.
+    number: Option<u32>,
     placement_id: Option<u32>,
     format: Option<i32>,
     medium: Option<u8>,
+    /// Compression type (`o`); only `z` (zlib) is defined, and unsupported here.
+    compression: Option<u8>,
     width: Option<i32>,
     height: Option<i32>,
+    /// Bytes to read from a `t=f`/`t=t` file (`S`), and the offset (`O`).
+    file_size: Option<i64>,
+    file_offset: Option<i64>,
     cols: Option<i32>,
     rows: Option<i32>,
     sx: Option<i32>,
@@ -136,6 +145,8 @@ struct Control {
     quiet: Option<i32>,
     more: Option<i32>,
     delete_what: Option<u8>,
+    /// `U=1` requests a virtual Unicode-placeholder placement (unsupported).
+    unicode_placeholder: Option<i32>,
 }
 
 /// An in-progress (possibly chunked) upload. Mirrors `GfxUpload`.
@@ -162,6 +173,10 @@ pub struct Outcome {
 pub struct Gfx {
     images: Vec<Image>,
     placements: Vec<Placement>,
+    /// Indices of this screen's placements, in z-order, rebuilt by [`Gfx::draw`].
+    /// Kept on the state so a repaint reuses the allocation instead of
+    /// collecting one per frame.
+    draw_order: Vec<usize>,
     upload: Option<Upload>,
     next_id: u32,
     generation: u64,
@@ -177,6 +192,7 @@ impl Default for Gfx {
         Self {
             images: Vec::new(),
             placements: Vec::new(),
+            draw_order: Vec::new(),
             upload: None,
             next_id: 1,
             generation: 0,
@@ -210,6 +226,7 @@ impl Gfx {
     pub fn reset(&mut self) {
         self.placements.clear();
         self.images.clear();
+        self.draw_order.clear();
         self.upload = None;
         self.image_bytes = 0;
         self.generation += 1;
@@ -262,17 +279,34 @@ impl Gfx {
         let (control, data) = parse_apc(payload)?;
         let mut outcome = Outcome::default();
 
-        // Immediate commands: queries, and the no-op action/frame forms.
+        // The protocol forbids naming an image both ways.
+        if control.id.is_some() && control.number.is_some() {
+            self.reply(&control, "EINVAL");
+            return Some(outcome);
+        }
+
+        // Immediate commands: queries, the no-op animation forms and deletes.
         if let Some(action) = control.action {
             match action {
                 b'q' => {
-                    // Answer honestly: `i=32` (compression) and `i=33` (shared
-                    // memory) are not implemented, so neither may claim `OK`.
-                    let ok = !matches!(control.id, Some(32 | 33));
-                    self.reply(&control, if ok { "OK" } else { "ENOTSUP" });
+                    // Answer honestly: what this terminal cannot decode must not
+                    // claim `OK`, or the client will send data no decoder takes.
+                    // The `i=32`/`i=33` ids are the conventional probes for
+                    // compression and shared memory.
+                    let unsupported = matches!(control.id, Some(32 | 33))
+                        || control.compression.is_some()
+                        || control.medium == Some(b's')
+                        || matches!(control.format, Some(8 | 16))
+                        || control.unicode_placeholder == Some(1);
+                    self.reply(&control, if unsupported { "ENOTSUP" } else { "OK" });
                     return Some(outcome);
                 }
-                b'a' | b'f' => return Some(outcome),
+                b'a' | b'f' | b'c' => {
+                    // Animation is deliberately not ported: answer rather than
+                    // pretend the frames were stored.
+                    self.reply(&control, "ENOTSUP");
+                    return Some(outcome);
+                }
                 b'd' => {
                     if self.delete(&control, screen, cursor) {
                         outcome.dirty = true;
@@ -282,6 +316,19 @@ impl Gfx {
                 }
                 _ => {}
             }
+        }
+
+        // Unsupported transports/options cannot become an image; reject before
+        // collecting a possibly large upload.
+        if matches!(control.action, Some(b't' | b'T' | b'p'))
+            && (control.compression.is_some()
+                || control.medium == Some(b's')
+                || matches!(control.format, Some(8 | 16))
+                || control.unicode_placeholder == Some(1))
+        {
+            self.upload = None;
+            self.reply(&control, "ENOTSUP");
+            return Some(outcome);
         }
 
         // A chunk continuation may carry no control keys at all.
@@ -294,8 +341,11 @@ impl Gfx {
         let upload = self.upload.get_or_insert_with(Upload::default);
         merge_control(&mut upload.control, &control);
         if upload.text.len() + data.len() > MAX_UPLOAD_BYTES {
-            self.reply(&control, "ETOOBIG");
+            // The reply carries the merged id/quiet from the first chunk, not
+            // only whatever this (often bare) chunk repeated.
+            let merged = upload.control.clone();
             self.upload = None;
+            self.reply(&merged, "ETOOBIG");
             return Some(outcome);
         }
         upload.text.extend_from_slice(data);
@@ -325,24 +375,42 @@ impl Gfx {
         margin_y: i32,
         screen: Screen,
     ) {
+        // Split the borrows once: the order is rebuilt in place, the placements
+        // are read for geometry and written for their scaled copy, and the
+        // images stay shared through the whole walk.
+        let Self {
+            placements,
+            images,
+            draw_order,
+            cell_width,
+            cell_height,
+            ..
+        } = self;
+        let (cell_width, cell_height) = (*cell_width, *cell_height);
+        // Chunk the frame once: `blit` writes whole pixels, and its inner loop
+        // indexes scanlines rather than byte offsets.
+        let buf = buf.as_chunks_mut::<4>().0;
         // z-order, stable so equal z keep their placement order (the fork sorts
         // its array the same way with a comparator on z alone).
-        let mut order: Vec<usize> = (0..self.placements.len())
-            .filter(|&i| self.placements[i].screen == screen)
-            .collect();
-        order.sort_by_key(|&i| self.placements[i].z);
-        if order.is_empty() {
+        draw_order.clear();
+        draw_order.extend((0..placements.len()).filter(|&i| placements[i].screen == screen));
+        // Equal z: the protocol gives the lower image id the lower layer. The
+        // sort is stable, so identical ids keep their placement order.
+        draw_order.sort_by_key(|&i| (placements[i].z, placements[i].image_id));
+        if draw_order.is_empty() {
             return;
         }
         let mut scaled_bytes = 0usize;
-        let (cell_width, cell_height) = (self.cell_width, self.cell_height);
-        for index in order {
-            let p = self.placements[index].clone();
-            let Some(image) = self.images.iter().find(|im| im.id == p.image_id) else {
+        for &index in draw_order.iter() {
+            // Geometry from a shared borrow, so a repaint of an unchanged
+            // placement copies nothing: cloning the placement here used to
+            // duplicate its whole scaled pixel buffer every frame.
+            let placement = &placements[index];
+            let Some(image) = images.iter().find(|im| im.id == placement.image_id) else {
                 continue;
             };
             let (source, dest_w, dest_h, pad_x, pad_y) =
-                placement_geometry(&p, image, cell_width, cell_height);
+                placement_geometry(placement, image, cell_width, cell_height);
             // The scale buffer is `dest_w * dest_h * 4` bytes: a placement sized in
             // cells makes `dest` remote-controlled, so bound what one may allocate.
             if i64::from(dest_w) * i64::from(dest_h) > MAX_IMAGE_PIXELS as i64 {
@@ -353,15 +421,16 @@ impl Gfx {
                 continue;
             }
             scaled_bytes += bytes;
-            let x0 = margin_x + p.col * cell_width + p.x_off + pad_x;
-            let y0 = margin_y + p.row * cell_height + p.y_off + pad_y;
+            let x0 = margin_x + placement.col * cell_width + placement.x_off + pad_x;
+            let y0 = margin_y + placement.row * cell_height + placement.y_off + pad_y;
             // Rebuild the scaled copy only when what it was made from changed:
             // a repaint of the same screen must not rescale every frame.
-            let stale = self.placements[index].scaled.width != dest_w
-                || self.placements[index].scaled.height != dest_h
-                || self.placements[index].scaled.generation != image.generation;
+            let scaled = &mut placements[index].scaled;
+            let stale = scaled.width != dest_w
+                || scaled.height != dest_h
+                || scaled.generation != image.generation;
             if stale {
-                self.placements[index].scaled = scale_rgba(
+                *scaled = scale_rgba(
                     &image.pixels,
                     image.width,
                     source,
@@ -370,7 +439,6 @@ impl Gfx {
                     image.generation,
                 );
             }
-            let scaled = &self.placements[index].scaled;
             blit(buf, width, height, x0, y0, scaled);
         }
     }
@@ -396,13 +464,19 @@ impl Gfx {
             self.cell_height,
         );
         let p = &mut self.placements[index];
-        let cw = self.cell_width;
-        let ch = self.cell_height;
-        p.span_cols = ((p.x_off + pad_x + dest_w + cw - 1) / cw).max(1);
-        p.span_rows = ((p.y_off + pad_y + dest_h + ch - 1) / ch).max(1);
+        let cell_width = self.cell_width;
+        let cell_height = self.cell_height;
+        p.span_cols = ((p.x_off + pad_x + dest_w + cell_width - 1) / cell_width).max(1);
+        p.span_rows = ((p.y_off + pad_y + dest_h + cell_height - 1) / cell_height).max(1);
     }
 
     fn reply(&mut self, control: &Control, message: &str) {
+        // The protocol answers a command that names an image (or placement);
+        // without one there is nothing to correlate the reply with, and an
+        // unsolicited `ESC _ G ...` would leak into the program's input stream.
+        if control.id.is_none() && control.number.is_none() && control.placement_id.is_none() {
+            return;
+        }
         let quiet = control.quiet.unwrap_or(0);
         if quiet >= 2 || (quiet == 1 && message == "OK") {
             return;
@@ -410,6 +484,14 @@ impl Gfx {
         let mut out = String::from("\x1b_G");
         if let Some(id) = control.id {
             let _ = write!(out, "i={id}");
+            if let Some(number) = control.number {
+                let _ = write!(out, ",I={number}");
+            }
+            if let Some(pid) = control.placement_id {
+                let _ = write!(out, ",p={pid}");
+            }
+        } else if let Some(number) = control.number {
+            let _ = write!(out, "I={number}");
             if let Some(pid) = control.placement_id {
                 let _ = write!(out, ",p={pid}");
             }
@@ -420,7 +502,28 @@ impl Gfx {
         self.pending_reply.extend_from_slice(out.as_bytes());
     }
 
-    fn store_image(&mut self, id: u32, pixels: Vec<u8>, width: i32, height: i32) -> bool {
+    /// Resolve the image a command refers to: `i` directly, or the newest image
+    /// carrying the `I` number, as the protocol defines image numbers.
+    fn referred_image(&self, control: &Control) -> Option<u32> {
+        if let Some(id) = control.id {
+            return Some(id);
+        }
+        let number = control.number?;
+        self.images
+            .iter()
+            .filter(|im| im.number == Some(number))
+            .max_by_key(|im| im.generation)
+            .map(|im| im.id)
+    }
+
+    fn store_image(
+        &mut self,
+        id: u32,
+        number: Option<u32>,
+        pixels: Vec<u8>,
+        width: i32,
+        height: i32,
+    ) -> bool {
         if width <= 0 || height <= 0 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM {
             return false;
         }
@@ -434,7 +537,10 @@ impl Gfx {
             return false;
         }
         let bytes = pixels.len();
-        self.remove_image_data(id);
+        // Re-transmitting an id replaces the image and, per the protocol, drops
+        // every existing placement of it: the new data is not displayed until a
+        // placement command asks for it.
+        self.remove_image(id);
         // Evict the least recently added image no placement shows until this one
         // fits (`evict_images`).
         loop {
@@ -462,6 +568,7 @@ impl Gfx {
         self.image_bytes += bytes;
         self.images.push(Image {
             id,
+            number,
             width,
             height,
             generation: self.generation,
@@ -498,12 +605,14 @@ impl Gfx {
             return false;
         }
         let placement_id = control.placement_id.unwrap_or(0);
-        // A placement is identified by (image id, placement id); re-placing it
-        // replaces the old geometry in place.
-        if let Some(i) = self
-            .placements
-            .iter()
-            .position(|p| p.image_id == image_id && p.placement_id == placement_id)
+        // A non-zero placement id identifies a placement: re-placing it replaces
+        // the old geometry. `p=0` is not an identity, so putting the same image
+        // again adds another placement (the protocol says so explicitly).
+        if placement_id != 0
+            && let Some(i) = self
+                .placements
+                .iter()
+                .position(|p| p.image_id == image_id && p.placement_id == placement_id)
         {
             self.placements.remove(i);
         }
@@ -550,31 +659,36 @@ impl Gfx {
         // Any delete aborts an in-progress chunked upload.
         let mut changed = self.upload.take().is_some();
         let Some(raw) = control.delete_what else {
-            if let Some(id) = control.id {
-                self.remove_image(id);
-                return true;
-            }
+            // No `d` key: delete every placement visible on this screen, keeping
+            // the image data for a re-place.
             let before = self.placements.len();
             self.placements.retain(|p| p.screen != screen);
             return changed || before != self.placements.len();
         };
-        // Uppercase forms additionally drop the images left unused.
+        // Uppercase forms additionally drop the image data left unused.
         let upper = raw.is_ascii_uppercase();
         let op = raw.to_ascii_lowercase();
         let before = self.placements.len();
         match op {
             b'a' => self.placements.retain(|p| p.screen != screen),
-            b'i' => self.placements.retain(|p| {
-                let hit = p.screen == screen
-                    && control.id.is_none_or(|id| p.image_id == id)
-                    && control.placement_id.is_none_or(|pid| p.placement_id == pid);
-                !hit
-            }),
+            b'i' | b'n' => {
+                // `i` names an id (or an `I` number, resolved to its newest
+                // image); `n` names the number. Either way the placement match
+                // covers every screen, as the protocol says: "delete all images
+                // with the specified id", not just the visible one.
+                let id = self.referred_image(control);
+                if let Some(id) = id {
+                    self.placements.retain(|p| {
+                        let hit = p.image_id == id
+                            && control.placement_id.is_none_or(|pid| p.placement_id == pid);
+                        !hit
+                    });
+                }
+            }
             b'r' => {
                 let lo = control.sx.unwrap_or(0).max(0) as u32;
                 let hi = control.sy.map_or(u32::MAX, |sy| sy.max(0) as u32);
-                self.placements
-                    .retain(|p| !(p.screen == screen && (lo..=hi).contains(&p.image_id)));
+                self.placements.retain(|p| !(lo..=hi).contains(&p.image_id));
             }
             b'p' | b'q' | b'c' | b'x' | b'y' | b'z' => {
                 let px = control.sx.unwrap_or(cursor.col + 1) - 1;
@@ -601,14 +715,31 @@ impl Gfx {
                     !hit
                 });
             }
+            // `f` deletes animation frames, which are not stored here.
             _ => {}
         }
         changed |= before != self.placements.len();
         if upper {
-            if op == b'i'
-                && let Some(id) = control.id
-            {
-                self.remove_image(id);
+            let ids: Vec<u32> = match op {
+                b'i' | b'n' => self.referred_image(control).into_iter().collect::<Vec<_>>(),
+                b'r' => {
+                    let lo = control.sx.unwrap_or(0).max(0) as u32;
+                    let hi = control.sy.map_or(u32::MAX, |sy| sy.max(0) as u32);
+                    self.images
+                        .iter()
+                        .map(|im| im.id)
+                        .filter(|id| (lo..=hi).contains(id))
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            for id in ids {
+                if self.image_used(id) {
+                    // The id is still on another screen: placements elsewhere
+                    // keep it referenced.
+                    continue;
+                }
+                self.remove_image_data(id);
                 changed = true;
             }
             let unused: Vec<u32> = self
@@ -638,17 +769,21 @@ impl Gfx {
         };
 
         if action == b'p' {
-            let Some(id) = control.id else {
-                self.reply(control, "ENOIMG");
+            let Some(id) = self.referred_image(control) else {
+                self.reply(control, "ENOENT");
                 return;
             };
             if !self.images.iter().any(|im| im.id == id) {
-                self.reply(control, "ENOIMG");
-            } else if self.add_placement(control, screen, cursor) {
-                self.reply(control, "OK");
-                self.advance_cursor(control, id, outcome);
+                self.reply(control, "ENOENT");
+                return;
+            }
+            let mut reply = control.clone();
+            reply.id = Some(id);
+            if self.add_placement(&reply, screen, cursor) {
+                self.reply(&reply, "OK");
+                self.advance_cursor(&reply, id, outcome);
             } else {
-                self.reply(control, "EPLACE");
+                self.reply(&reply, "EPLACE");
             }
             return;
         }
@@ -656,6 +791,8 @@ impl Gfx {
             return;
         }
 
+        // `I` always creates a new image, even when an older one carries the
+        // same number; only `i` names an existing image to replace.
         let id = control.id.unwrap_or_else(|| {
             // Wrapping: a session that uploads ids for long enough must not
             // panic in a debug build. 0 is "no id", so never hand it out.
@@ -666,17 +803,25 @@ impl Gfx {
             }
             id
         });
+        let number = control.number;
+        let mut reply = control.clone();
+        reply.id = Some(id);
 
         // `t=f`/`t=t` carry a path whose contents replace the payload.
         let decoded = base64::decode(&upload.text);
         let Some(mut data) = decoded else {
-            self.reply(control, "EDECODE");
+            self.reply(&reply, "EDECODE");
             return;
         };
         if matches!(control.medium, Some(b'f' | b't')) {
             let path = String::from_utf8_lossy(&data).into_owned();
-            let Some(contents) = read_transfer_file(&path) else {
-                self.reply(control, "ENOFILE");
+            let Some(contents) = read_transfer_file(
+                &path,
+                control.file_offset,
+                control.file_size,
+                control.medium == Some(b't'),
+            ) else {
+                self.reply(&reply, "EBADF");
                 return;
             };
             data = contents;
@@ -689,23 +834,23 @@ impl Gfx {
             _ => None,
         };
         let Some((pixels, width, height)) = image else {
-            self.reply(control, "EDECODE");
+            self.reply(&reply, "EDECODE");
             return;
         };
-        if !self.store_image(id, pixels, width, height) {
-            self.reply(control, "EDECODE");
+        if !self.store_image(id, number, pixels, width, height) {
+            self.reply(&reply, "ENOSPC");
             return;
         }
         let mut ok = true;
         if action == b'T' {
-            let mut place = control.clone();
+            let mut place = reply.clone();
             place.id = Some(id);
             ok = self.add_placement(&place, screen, cursor);
             if ok {
-                self.advance_cursor(control, id, outcome);
+                self.advance_cursor(&place, id, outcome);
             }
         }
-        self.reply(control, if ok { "OK" } else { "EPLACE" });
+        self.reply(&reply, if ok { "OK" } else { "EPLACE" });
     }
 
     /// Move the cursor past a placement unless the client asked it not to
@@ -716,16 +861,24 @@ impl Gfx {
             return;
         }
         let pid = control.placement_id.unwrap_or(0);
+        // Newest first: with `p=0` several placements can share the pair, and the
+        // one just added is the one the cursor follows.
         let Some(p) = self
             .placements
             .iter()
+            .rev()
             .find(|p| p.image_id == image_id && p.placement_id == pid)
         else {
             return;
         };
+        // The cursor advances by the placement rectangle's columns/rows. When
+        // the client specified `c`/`r` those are the rectangle, even if `X`/`Y`
+        // push the painted pixels into an extra cell.
+        let cols = if p.cols > 0 { p.cols } else { p.span_cols };
+        let rows = if p.rows > 0 { p.rows } else { p.span_rows };
         outcome.moved = Some(Coord {
-            col: p.col + p.span_cols,
-            row: p.row + p.span_rows,
+            col: p.col + cols,
+            row: p.row + rows,
         });
     }
 }
@@ -838,48 +991,67 @@ impl super::Terminal {
 
 /// The source rectangle and destination size of a placement (`placement_dims`).
 fn placement_geometry(
-    p: &Placement,
+    placement: &Placement,
     image: &Image,
     cell_width: i32,
     cell_height: i32,
 ) -> ((i32, i32, i32, i32), i32, i32, i32, i32) {
-    let mut sx = p.sx.clamp(0, image.width);
-    let mut sy = p.sy.clamp(0, image.height);
-    let mut sw = if p.sw > 0 { p.sw } else { image.width - sx }.max(1);
-    let mut sh = if p.sh > 0 { p.sh } else { image.height - sy }.max(1);
-    if sx + sw > image.width {
-        sw = (image.width - sx).max(1);
+    let mut source_x = placement.sx.clamp(0, image.width);
+    let mut source_y = placement.sy.clamp(0, image.height);
+    let mut source_width = if placement.sw > 0 {
+        placement.sw
+    } else {
+        image.width - source_x
     }
-    if sy + sh > image.height {
-        sh = (image.height - sy).max(1);
+    .max(1);
+    let mut source_height = if placement.sh > 0 {
+        placement.sh
+    } else {
+        image.height - source_y
     }
-    if sx + sw > image.width {
-        sx = 0;
+    .max(1);
+    if source_x + source_width > image.width {
+        source_width = (image.width - source_x).max(1);
     }
-    if sy + sh > image.height {
-        sy = 0;
+    if source_y + source_height > image.height {
+        source_height = (image.height - source_y).max(1);
+    }
+    if source_x + source_width > image.width {
+        source_x = 0;
+    }
+    if source_y + source_height > image.height {
+        source_y = 0;
     }
 
-    let (mut dw, mut dh, mut pad_x, mut pad_y) = (sw, sh, 0, 0);
-    if p.cols > 0 && p.rows > 0 {
-        let rw = p.cols * cell_width;
-        let rh = p.rows * cell_height;
-        let scale = f64::from(rw) / f64::from(sw);
-        let scale = (f64::from(rh) / f64::from(sh)).min(scale);
-        dw = (f64::from(sw) * scale + 0.5) as i32;
-        dh = (f64::from(sh) * scale + 0.5) as i32;
-        dw = dw.min(rw);
-        dh = dh.min(rh);
-        pad_x = (rw - dw) / 2;
-        pad_y = (rh - dh) / 2;
-    } else if p.cols > 0 {
-        dw = p.cols * cell_width;
-        dh = (f64::from(sh) * f64::from(dw) / f64::from(sw) + 0.5) as i32;
-    } else if p.rows > 0 {
-        dh = p.rows * cell_height;
-        dw = (f64::from(sw) * f64::from(dh) / f64::from(sh) + 0.5) as i32;
+    let (mut dest_width, mut dest_height, mut pad_x, mut pad_y) =
+        (source_width, source_height, 0, 0);
+    if placement.cols > 0 && placement.rows > 0 {
+        let requested_width = placement.cols * cell_width;
+        let requested_height = placement.rows * cell_height;
+        let scale = f64::from(requested_width) / f64::from(source_width);
+        let scale = (f64::from(requested_height) / f64::from(source_height)).min(scale);
+        dest_width = (f64::from(source_width) * scale + 0.5) as i32;
+        dest_height = (f64::from(source_height) * scale + 0.5) as i32;
+        dest_width = dest_width.min(requested_width);
+        dest_height = dest_height.min(requested_height);
+        pad_x = (requested_width - dest_width) / 2;
+        pad_y = (requested_height - dest_height) / 2;
+    } else if placement.cols > 0 {
+        dest_width = placement.cols * cell_width;
+        dest_height = (f64::from(source_height) * f64::from(dest_width) / f64::from(source_width)
+            + 0.5) as i32;
+    } else if placement.rows > 0 {
+        dest_height = placement.rows * cell_height;
+        dest_width = (f64::from(source_width) * f64::from(dest_height) / f64::from(source_height)
+            + 0.5) as i32;
     }
-    ((sx, sy, sw, sh), dw.max(1), dh.max(1), pad_x, pad_y)
+    (
+        (source_x, source_y, source_width, source_height),
+        dest_width.max(1),
+        dest_height.max(1),
+        pad_x,
+        pad_y,
+    )
 }
 
 /// Resample `source` out of `pixels` to `dest_w` x `dest_h`, premultiplied.
@@ -900,6 +1072,28 @@ fn scale_rgba(
     let mut out = vec![0u8; (dest_w * dest_h * 4) as usize];
     let y_down = dest_h <= sh;
     let x_down = dest_w <= sw;
+    // The horizontal footprint of every destination column depends only on
+    // `x`, so resolve it once instead of once per row: the span products are
+    // two f64 divisions each, which dominated a downscale of a large image.
+    let mut columns = Vec::with_capacity(dest_w as usize);
+    for x in 0..dest_w {
+        let (x0, x1, tx) = if x_down {
+            let start = f64::from(x) * f64::from(sw) / f64::from(dest_w);
+            let end = f64::from(x + 1) * f64::from(sw) / f64::from(dest_w);
+            (
+                (start.floor() as i32),
+                (end.ceil() as i32 - 1),
+                (start, end),
+            )
+        } else {
+            let f = (f64::from(x) + 0.5) * f64::from(sw) / f64::from(dest_w) - 0.5;
+            let raw = f.floor() as i32;
+            let x0 = raw.max(0);
+            let t = if raw < 0 { 0.0 } else { f - f64::from(raw) };
+            (x0, (x0 + 1).min(sw - 1), (t, 0.0))
+        };
+        columns.push((x0, x1, tx));
+    }
     for y in 0..dest_h {
         let (y0, y1, ty) = if y_down {
             let start = f64::from(y) * f64::from(sh) / f64::from(dest_h);
@@ -916,22 +1110,7 @@ fn scale_rgba(
             let t = if raw < 0 { 0.0 } else { f - f64::from(raw) };
             (y0, (y0 + 1).min(sh - 1), (t, 0.0))
         };
-        for x in 0..dest_w {
-            let (x0, x1, tx) = if x_down {
-                let start = f64::from(x) * f64::from(sw) / f64::from(dest_w);
-                let end = f64::from(x + 1) * f64::from(sw) / f64::from(dest_w);
-                (
-                    (start.floor() as i32),
-                    (end.ceil() as i32 - 1),
-                    (start, end),
-                )
-            } else {
-                let f = (f64::from(x) + 0.5) * f64::from(sw) / f64::from(dest_w) - 0.5;
-                let raw = f.floor() as i32;
-                let x0 = raw.max(0);
-                let t = if raw < 0 { 0.0 } else { f - f64::from(raw) };
-                (x0, (x0 + 1).min(sw - 1), (t, 0.0))
-            };
+        for (x, &(x0, x1, tx)) in columns.iter().enumerate() {
             let (mut ar, mut ag, mut ab, mut aa, mut wsum) = (0.0, 0.0, 0.0, 0.0, 0.0);
             for yy in y0..=y1 {
                 if yy < 0 || yy >= sh {
@@ -976,7 +1155,7 @@ fn scale_rgba(
                     wsum += w;
                 }
             }
-            let index = ((y * dest_w + x) * 4) as usize;
+            let index = ((y * dest_w + x as i32) * 4) as usize;
             if aa > 0.0 && wsum > 0.0 {
                 out[index] = (255.0 * ar / aa + 0.5) as u8;
                 out[index + 1] = (255.0 * ag / aa + 0.5) as u8;
@@ -994,36 +1173,46 @@ fn scale_rgba(
 }
 
 /// Alpha-blend a scaled placement over the frame at `(x0, y0)`, clipped.
-fn blit(buf: &mut [u8], width: i32, height: i32, x0: i32, y0: i32, scaled: &Scaled) {
-    for row in 0..scaled.height {
+///
+/// The clip is resolved once per row and once for the row span, rather than
+/// tested per pixel: a placement is commonly wider than the frame's edge or
+/// starts partly off-screen, and the per-pixel `x < 0 || x >= width` test was a
+/// branch (plus a multiply for `dst`) in the inner loop.
+fn blit(buf: &mut [[u8; 4]], width: i32, height: i32, x0: i32, y0: i32, scaled: &Scaled) {
+    let first_col = (-x0).max(0);
+    let last_col = scaled.width.min(width - x0);
+    let first_row = (-y0).max(0);
+    let last_row = scaled.height.min(height - y0);
+    if first_col >= last_col || first_row >= last_row {
+        return;
+    }
+    let frame_width = width as usize;
+    let scaled_width = scaled.width as usize;
+    for row in first_row..last_row {
         let y = y0 + row;
-        if y < 0 || y >= height {
-            continue;
-        }
-        for col in 0..scaled.width {
-            let x = x0 + col;
-            if x < 0 || x >= width {
-                continue;
-            }
-            let src = ((row * scaled.width + col) * 4) as usize;
-            let alpha = u32::from(scaled.pixels[src + 3]);
+        // Both ranges are already clipped: iterate pixels rather than offsets,
+        // so the inner loop has no bounds check and no per-pixel `x` rebuild.
+        let dst_row = &mut buf[y as usize * frame_width + x0 as usize + first_col as usize..]
+            [..(last_col - first_col) as usize];
+        let src_row = &scaled.pixels[row as usize * scaled_width * 4 + first_col as usize * 4..]
+            [..(last_col - first_col) as usize * 4];
+        for (dst, src) in dst_row.iter_mut().zip(src_row.chunks_exact(4)) {
+            let alpha = u32::from(src[3]);
             if alpha == 0 {
                 continue;
             }
-            let dst = ((y * width + x) * 4) as usize;
+            // The buffer is little-endian ARGB, the scaled copy is `[R,G,B,A]`.
             if alpha == 0xff {
-                buf[dst] = scaled.pixels[src + 2];
-                buf[dst + 1] = scaled.pixels[src + 1];
-                buf[dst + 2] = scaled.pixels[src];
-                buf[dst + 3] = 0xff;
+                *dst = [src[2], src[1], src[0], 0xff];
                 continue;
             }
-            for (channel, offset) in [(0usize, 2usize), (1, 1), (2, 0)] {
-                let s = u32::from(scaled.pixels[src + offset]);
-                let d = u32::from(buf[dst + channel]);
-                buf[dst + channel] = ((s * alpha + d * (255 - alpha)) / 255) as u8;
+            // Division by 255 in its shift-add form, exact for every sum a
+            // blend can make (see `render::pixels::blend`).
+            for (channel, source) in [(0usize, 2usize), (1, 1), (2, 0)] {
+                let sum = u32::from(src[source]) * alpha + u32::from(dst[channel]) * (255 - alpha);
+                dst[channel] = ((sum + 1 + (sum >> 8)) >> 8) as u8;
             }
-            buf[dst + 3] = 0xff;
+            dst[3] = 0xff;
         }
     }
 }
@@ -1049,12 +1238,22 @@ fn parse_control(text: &[u8]) -> Control {
             continue;
         }
         let number = |v: &[u8]| -> Option<i32> { std::str::from_utf8(v).ok()?.parse().ok() };
+        let unsigned = |v: &[u8]| -> Option<u32> { std::str::from_utf8(v).ok()?.parse().ok() };
         match key {
             b"a" => control.action = Some(value[0]),
-            b"i" => control.id = number(value).and_then(|n| u32::try_from(n).ok()),
-            b"p" => control.placement_id = number(value).and_then(|n| u32::try_from(n).ok()),
+            // Ids and placement ids are full 32-bit unsigned values, not i32.
+            b"i" => control.id = unsigned(value),
+            b"I" => control.number = unsigned(value),
+            b"p" => control.placement_id = unsigned(value),
             b"f" => control.format = number(value),
             b"t" => control.medium = Some(value[0]),
+            b"o" => control.compression = Some(value[0]),
+            b"S" => {
+                control.file_size = std::str::from_utf8(value).ok().and_then(|v| v.parse().ok());
+            }
+            b"O" => {
+                control.file_offset = std::str::from_utf8(value).ok().and_then(|v| v.parse().ok());
+            }
             b"s" => control.width = number(value),
             b"v" => control.height = number(value),
             b"c" => control.cols = number(value),
@@ -1067,6 +1266,7 @@ fn parse_control(text: &[u8]) -> Control {
             b"Y" => control.y_off = number(value),
             b"z" => control.z = number(value),
             b"C" => control.cursor = number(value),
+            b"U" => control.unicode_placeholder = number(value),
             b"q" => control.quiet = number(value),
             b"m" => control.more = number(value),
             b"d" => control.delete_what = Some(value[0]),
@@ -1085,6 +1285,9 @@ fn merge_control(into: &mut Control, from: &Control) {
     if from.id.is_some() {
         into.id = from.id;
     }
+    if from.number.is_some() {
+        into.number = from.number;
+    }
     if from.placement_id.is_some() {
         into.placement_id = from.placement_id;
     }
@@ -1093,6 +1296,21 @@ fn merge_control(into: &mut Control, from: &Control) {
     }
     if from.medium.is_some() {
         into.medium = from.medium;
+    }
+    if from.compression.is_some() {
+        into.compression = from.compression;
+    }
+    if from.file_size.is_some() {
+        into.file_size = from.file_size;
+    }
+    if from.file_offset.is_some() {
+        into.file_offset = from.file_offset;
+    }
+    if from.unicode_placeholder.is_some() {
+        into.unicode_placeholder = from.unicode_placeholder;
+    }
+    if from.quiet.is_some() {
+        into.quiet = from.quiet;
     }
     if from.width.is_some() {
         into.width = from.width;
@@ -1153,7 +1371,12 @@ fn decode_png(data: &[u8]) -> Option<(Vec<u8>, i32, i32)> {
         return None;
     }
     let size = reader.output_buffer_size()?;
-    let samples = info.color_type.samples();
+    // `info` describes the file's original colour type; after
+    // `normalize_to_color8` the decoder may hand back a different one (indexed
+    // expands to RGB, grayscale-with-alpha stays two samples). The conversion
+    // below indexes by the samples actually written, not by the header's.
+    let (output_type, _) = reader.output_color_type();
+    let samples = output_type.samples();
     // `normalize_to_color8` leaves at most four eight-bit samples per pixel, so a
     // declared buffer larger than that allows is a malformed header asking for an
     // allocation the image cannot justify.
@@ -1188,21 +1411,77 @@ fn decode_png(data: &[u8]) -> Option<(Vec<u8>, i32, i32)> {
 /// Read a `t=f`/`t=t` transfer file. The path comes from the program on the PTY,
 /// so only a regular file inside the upload cap is read: a device or FIFO would
 /// otherwise allocate without end or block the terminal forever.
-fn read_transfer_file(path: &str) -> Option<Vec<u8>> {
-    use std::io::Read as _;
+fn read_transfer_file(
+    path: &str,
+    offset: Option<i64>,
+    size: Option<i64>,
+    delete_after: bool,
+) -> Option<Vec<u8>> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
 
-    let file = std::fs::File::open(path).ok()?;
+    // Refuse sensitive trees before opening: opening a file can itself have
+    // side effects, and a symlink could point into one. `/dev/shm` stays
+    // allowed because `t=t` temp files legitimately live there.
+    fn sensitive(path: &std::path::Path) -> bool {
+        let p = path.to_string_lossy();
+        p == "/proc"
+            || p.starts_with("/proc/")
+            || p == "/sys"
+            || p.starts_with("/sys/")
+            || (p.starts_with("/dev/") && !p.starts_with("/dev/shm/"))
+    }
+    let canonical = std::fs::canonicalize(path).ok()?;
+    if sensitive(&canonical) {
+        return None;
+    }
+    let mut file = std::fs::File::open(&canonical).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.file_type().is_file() || meta.len() > MAX_UPLOAD_BYTES as u64 {
         return None;
     }
+    let offset = offset.unwrap_or(0);
+    if offset < 0 {
+        return None;
+    }
+    if file.seek(SeekFrom::Start(offset as u64)).is_err() {
+        return None;
+    }
     // `metadata` is advisory: the file may grow before or during the read, so
     // bound the read itself too.
+    let cap = MAX_UPLOAD_BYTES as u64;
     let mut data = Vec::new();
-    file.take(MAX_UPLOAD_BYTES as u64 + 1)
-        .read_to_end(&mut data)
-        .ok()?;
-    (data.len() <= MAX_UPLOAD_BYTES).then_some(data)
+    if let Some(size) = size {
+        if size < 0 || size as u64 > cap {
+            return None;
+        }
+        let size = size as u64;
+        (&mut file).take(size).read_to_end(&mut data).ok()?;
+        if data.len() as u64 != size {
+            // The protocol requires one identical error when a file is smaller
+            // than the client claimed.
+            return None;
+        }
+    } else {
+        (&mut file).take(cap + 1).read_to_end(&mut data).ok()?;
+        if data.len() as u64 > cap {
+            return None;
+        }
+    }
+    if delete_after {
+        // Only remove a file the protocol's own client put in a temporary
+        // directory with the agreed marker in its path.
+        let text = canonical.to_string_lossy();
+        let temp = text.starts_with("/tmp/")
+            || text.starts_with("/var/tmp/")
+            || text.starts_with("/dev/shm/")
+            || std::env::var_os("TMPDIR").is_some_and(|dir| {
+                std::path::Path::new(&dir).is_absolute() && canonical.starts_with(dir)
+            });
+        if temp && text.contains("tty-graphics-protocol") {
+            let _ = std::fs::remove_file(&canonical);
+        }
+    }
+    Some(data)
 }
 
 /// Decode a raw `f=24`/`f=32` payload into straight RGBA (`raw_to_rgba`).

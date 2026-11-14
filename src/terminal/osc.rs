@@ -1,6 +1,6 @@
 //! OSC (Operating System Command) dispatch.
 //!
-//! Ported from foot's `osc.c`, trimmed to the commands in ST/RS's scope:
+//! Ported from foot's `osc.c`, trimmed to the commands in Hypothesis's scope:
 //! window title (0/2), dynamic colours (4, 10/11/12, 104/110/111/112, including
 //! the `?` queries), clipboard (OSC 52, set/query), **OSC-8 hyperlinks**
 //! (8, set/clear the link pen) and **desktop notifications** (9 / 777 `notify`
@@ -155,7 +155,7 @@ impl Terminal {
             // foot matches with a length-bounded `strncmp(string, "notify",
             // param_brk - string)` (osc.c), the length taken from the chars before
             // the first `;`, so any prefix of "notify" - including an empty
-            // command field (`;...`) - also fires. st-rs requires the exact word.
+            // command field (`;...`) - also fires. hypothesis requires the exact word.
             // port.rst: osc777-notify-prefix-match.
             777 => {
                 if let Some(sep) = payload.iter().position(|&b| b == b';')
@@ -165,7 +165,7 @@ impl Terminal {
                 }
             }
 
-            // 117/119 = reset selection bg / fg -> ST/RS's reverse-video default.
+            // 117/119 = reset selection bg / fg -> Hypothesis's reverse-video default.
             117 => {
                 self.colors.selection_bg = None;
                 self.render.render_full = true;
@@ -433,7 +433,7 @@ impl Terminal {
                     // names / bundle ids) and maps the winner (osc.c). The
                     // length comparison is on the *decoded* candidate against the
                     // current (already-mapped) name, exactly as foot: the original
-                    // ST/RS code mapped the candidate *first* and compared mapped
+                    // Hypothesis code mapped the candidate *first* and compared mapped
                     // lengths, so `error` (5) lost to a raw 8-char name once it
                     // expanded to the 12-char `dialog-error`.
                     if let Some(decoded) = b64_string(val)
@@ -442,7 +442,7 @@ impl Terminal {
                         icon = Some(map_icon_name(&decoded));
                     }
                 }
-                // foot stores the g= value as raw bytes (`xstrdup`); ST/RS keys
+                // foot stores the g= value as raw bytes (`xstrdup`); Hypothesis keys
                 // the icon cache by `String`, so a non-UTF-8 id is rejected.
                 // port.rst: osc99-icon-cache-id-utf8.
                 b'g' => icon_cache_id = std::str::from_utf8(val).ok().map(str::to_string),
@@ -601,7 +601,7 @@ impl Terminal {
             // of U+2028 individually (a `strtok_r` byte quirk), which fragments
             // any label containing other U+20xx punctuation - an em dash
             // (U+2014), bullet (U+2022) or curly apostrophe (U+2019) splits at
-            // its `E2`/`80` byte. ST/RS holds the payload as UTF-8, so it splits
+            // its `E2`/`80` byte. Hypothesis holds the payload as UTF-8, so it splits
             // on the real line-separator character: more correct than foot, and
             // the byte quirk disappears. A non-UTF-8 chunk yields no buttons.
             PayloadType::Buttons => {
@@ -653,14 +653,14 @@ impl Terminal {
         }
     }
 
-    /// Reply to an OSC 99 `p=?` capability query advertising the features ST/RS
+    /// Reply to an OSC 99 `p=?` capability query advertising the features Hypothesis
     /// implements. Matches foot's default reply (`kitty_notification` `p=?`,
     /// osc.c): the payload types, activation actions, close reporting, urgencies,
     /// named sounds, `c=1`, `w=1`, the `o=unfocused` focus-gating list and the
     /// framing; the reply id echoes the request's `i=` (or `0`). foot advertises
     /// only `unfocused` for `o=` (it appends `,always` solely when
     /// `!inhibit_when_focused`, default false, and never lists `invisible`); like
-    /// foot, ST/RS still accepts an incoming `o=always`/`o=invisible`.
+    /// foot, Hypothesis still accepts an incoming `o=always`/`o=invisible`.
     fn osc_99_reply_caps(&mut self, id: Option<&[u8]>) {
         // foot echoes the request's `i=` verbatim, including an empty id (it
         // stores a non-NULL "" and replies `i=` empty); only a wholly absent id
@@ -731,7 +731,7 @@ impl Terminal {
             // every later pair by one. Parity with foot holds only for an
             // out-of-range index: foot breaks on `idx >= 256` (osc.c).
             // foot does NOT detect a non-numeric index at all - it parses with a
-            // digit loop that never checks `isdigit` - whereas st-rs additionally
+            // digit loop that never checks `isdigit` - whereas hypothesis additionally
             // bails (`return`) when `parse::<usize>()` fails on a non-numeric idx.
             // port.rst: osc4-104-nonnumeric-index.
             let Ok(idx) = idx_s.parse::<usize>() else {
@@ -756,7 +756,7 @@ impl Terminal {
     /// The way foot does it for 10/11/12: fg/bg (10/11) repaint every
     /// default-coloured cell; cursor (12) is re-dirtied each frame anyway.
     /// Selection colours (17/19) force a full repaint so a visible selection
-    /// updates at once; this is st-rs-specific - foot does NO damage for 17/19,
+    /// updates at once; this is hypothesis-specific - foot does NO damage for 17/19,
     /// it just assigns `colors.selection_bg`/`selection_fg` and breaks (osc.c).
     /// Only cells with the `selected` bit set use these colours, so the damage
     /// could be limited to them. Since OSC 17/19 is rare, keep the simpler full
@@ -926,7 +926,7 @@ impl Terminal {
         };
         // Like OSC 4, foot's OSC 104 index parse is a digit loop with no isdigit
         // check, so a non-numeric token computes garbage and (if < 256) resets the
-        // wrong slot; st-rs skips a non-numeric token (`parse` fails), matching
+        // wrong slot; hypothesis skips a non-numeric token (`parse` fails), matching
         // foot only for the out-of-range case. port.rst: osc4-104-nonnumeric-index.
         for idx_s in s.split(';') {
             if let Ok(idx) = idx_s.parse::<usize>()
@@ -942,7 +942,7 @@ impl Terminal {
 
     /// OSC 66 (kitty text-sizing protocol), ported from foot's `kitty_text_size`.
     /// The payload is `<params>;<text>`, params a `:`-separated `key=value` list.
-    /// ST/RS supports the `w=` forced-width key (1-7); the scale/baseline keys
+    /// Hypothesis supports the `w=` forced-width key (1-7); the scale/baseline keys
     /// (s/n/d/v) are accepted-and-ignored, as foot only partially implements them.
     /// `w=0` (or absent) prints the text exactly as if the OSC were not present;
     /// `w>0` renders the whole run as a single composed cluster occupying `w`
@@ -973,7 +973,7 @@ impl Terminal {
             if tok.len() < 2 || tok[1] != b'=' {
                 continue;
             }
-            // `w=` is the only key ST/RS honours (1-7, foot's cap); s/n/d/v are
+            // `w=` is the only key Hypothesis honours (1-7, foot's cap); s/n/d/v are
             // unsupported and ignored (foot logs a warning).
             // foot parses w= with strtoul, which skips leading whitespace.
             if tok[0] == b'w'
@@ -1009,7 +1009,7 @@ impl Terminal {
 
 /// Parse an XParseColor-style colour spec into `0xRRGGBB`. Handles the `rgb:`/
 /// `rgba:` form and the legacy `#rgb`/`[pct]#rgb` form. Ported from foot's
-/// `parse_rgb` + `parse_legacy_color`; ST/RS is opaque, so any alpha is parsed
+/// `parse_rgb` + `parse_legacy_color`; Hypothesis is opaque, so any alpha is parsed
 /// but ignored.
 fn parse_color(s: &str) -> Option<u32> {
     if s.starts_with('#') || s.starts_with('[') {
@@ -1019,10 +1019,10 @@ fn parse_color(s: &str) -> Option<u32> {
     }
 }
 
-/// `rgb:R/G/B` or `rgba:R/G/B/A`. From `parse_rgb`. st-rs caps each channel at
+/// `rgb:R/G/B` or `rgba:R/G/B/A`. From `parse_rgb`. hypothesis caps each channel at
 /// 1-4 hex digits (see `scale_channel`); foot has no such cap - its channel loop
 /// (osc.c) consumes hex digits up to `/` or end of string, so the cap is
-/// st-rs hardening, not parity.
+/// hypothesis hardening, not parity.
 fn parse_rgb(s: &str) -> Option<u32> {
     // foot's `parse_rgb` (osc.c) reads 4 `/`-separated channels for the `rgba:`
     // prefix and 3 for `rgb:`, rejecting the spec when a required channel is
@@ -1040,7 +1040,7 @@ fn parse_rgb(s: &str) -> Option<u32> {
     if have_alpha {
         // The alpha channel must be present and well-formed (validated like the
         // others, so a bad digit rejects the spec - the xparsecolor-bad-digit
-        // divergence); its value is then dropped, ST/RS being opaque.
+        // divergence); its value is then dropped, Hypothesis being opaque.
         scale_channel(comps.next()?)?;
     }
     Some(r << 16 | g << 8 | b)
@@ -1055,7 +1055,7 @@ fn parse_legacy_color(s: &str) -> Option<u32> {
         // (osc.c parse_legacy_color), so it accepts leading whitespace, an optional
         // +/- sign, and an empty body (`[]` -> 0); strtoul's `end` must land on the
         // `]`, i.e. it must consume the whole body. The value is then dropped
-        // (ST/RS is opaque), so only accept/reject matters.
+        // (Hypothesis is opaque), so only accept/reject matters.
         if !strtoul_consumes_field(&rest.as_bytes()[..close]) {
             return None;
         }
@@ -1069,7 +1069,7 @@ fn parse_legacy_color(s: &str) -> Option<u32> {
         return None;
     }
     let digits = hex.len() / 3;
-    // st-rs hardening, not parity: foot's parse_legacy_color (osc.c) has
+    // hypothesis hardening, not parity: foot's parse_legacy_color (osc.c) has
     // no `digits > 4` cap and is UB for >4 digits - the rescale
     // `rgb[i] <<= 16 - (4 * digits)` shifts an `int` by a negative amount.
     if digits > 4 {
@@ -1098,7 +1098,7 @@ fn parse_legacy_color(s: &str) -> Option<u32> {
 ///
 /// A non-hex digit rejects the whole colour (`to_digit(16)?` -> `None`). foot
 /// instead treats a bad digit as 0 and keeps parsing (`osc.c`: `if (!isxdigit(c))
-/// rgb[i] |= 0`), accepting a malformed spec with a wrong colour. ST/RS rejects,
+/// rgb[i] |= 0`), accepting a malformed spec with a wrong colour. Hypothesis rejects,
 /// matching the real X11 `XParseColor` (which fails on a bad spec) and VTE
 /// (vte 0.81.0-84-gf2f37d86, the gtk+/pango parser, which returns nullopt).
 /// Deliberate divergence from foot (port.rst: xparsecolor-bad-digit).
@@ -1149,7 +1149,7 @@ fn is_conemu_progress(payload: &[u8]) -> bool {
 /// alpha, and foot drops a `9;;...` escape). A non-empty field with no digit after
 /// the optional sign does NOT match: strtoul rewinds `end` to the field start. The
 /// magnitude must fit in `unsigned long`; overflow sets `ERANGE`, which foot
-/// rejects (`unsigned long` is 64-bit on ST/RS's LP64 targets).
+/// rejects (`unsigned long` is 64-bit on Hypothesis's LP64 targets).
 fn strtoul_consumes_field(field: &[u8]) -> bool {
     if field.is_empty() {
         return true;

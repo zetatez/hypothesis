@@ -9,16 +9,16 @@ license = "MIT"
 repository = ""
 
 [package]
-name = "st-rs"
+name = "hypothesis"
 version = "0.1.0"
-description = "A minimal terminal, written in Rust, targeting Wayland."
+description = "A minimal terminal, written in Rust, targeting Wayland and X11."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "st-rs"
+name = "hypothesis"
 path = "src/main.rs"
 
 [dependencies]
@@ -37,8 +37,15 @@ wayland-protocols = { version = "0.32", features = ["client", "unstable", "stagi
 swash = "0.2"
 # POSIX syscalls with no safe-std equivalent: PTY, fork/exec, poll, timerfd, mmap.
 libc = "0.2"
-# Keymap compile + keycode -> keysym -> bytes (standard, used across most Waland apps).
-xkbcommon = "0.9"
+# Keymap compile + keycode -> keysym -> bytes (standard, used across most
+# Wayland apps). The `x11` feature compiles the server's own keymap through
+# libxkbcommon-x11, so the X11 backend matches the X server's layout rather than
+# a guessed evdev map.
+xkbcommon = { version = "0.9", features = ["x11"] }
+# X11 connection and drawing (the alternative backend to Wayland). `xcb_ffi`
+# talks to the same libxcb handle libxkbcommon-x11 needs; `shm` uploads frames
+# without a per-frame socket copy; `cursor` loads themed pointer cursors.
+x11rb = { version = "0.13", features = ["allow-unsafe-code", "shm", "cursor"] }
 # Decode PNG payloads of the kitty graphics protocol (`f=100`), which the
 # protocol makes the one wire format every client may send.
 png = "0.18.1"

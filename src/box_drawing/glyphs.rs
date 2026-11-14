@@ -2635,7 +2635,7 @@ pub(super) fn draw_glyph(buf: &mut Buf, wc: u32) {
 /// font is sized by and multiplied by the cell's diagonal, so a larger font
 /// draws thicker lines. foot takes the DPI from the output when it sizes the
 /// font by DPI (`dpi-aware=yes`) and 96 with the output's scale otherwise;
-/// ST/RS sizes its font by the scale alone, as foot's default does, so this is
+/// Hypothesis sizes its font by the scale alone, as foot's default does, so this is
 /// the latter.
 pub fn glyph(wc: u32, metrics: CellMetrics, scale: f32) -> Glyph {
     let width = metrics.cell_width;

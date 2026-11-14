@@ -59,6 +59,11 @@ impl CellPaint {
 /// *unshifted* pen, as foot measures them, so `horizontal-letter-offset` does not
 /// change whether a glyph is considered to fit.
 pub fn glyph_run_width(glyphs: &[Glyph]) -> i32 {
+    // The overwhelmingly common run is one glyph (every ASCII cell), where the
+    // loop below only reproduces its ink box; return that without walking.
+    if let [glyph] = glyphs {
+        return glyph.left + glyph.width as i32;
+    }
     let mut width = 0;
     let mut advance = 0;
     for g in glyphs {

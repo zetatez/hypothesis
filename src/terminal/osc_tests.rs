@@ -273,7 +273,7 @@ fn parses_rgb_and_legacy_forms() {
 #[test]
 fn malformed_hex_digit_rejects_whole_color() {
     // A bad hex digit rejects the colour (palette unchanged). foot instead
-    // treats a bad digit as 0 and accepts the spec; ST/RS matches the real
+    // treats a bad digit as 0 and accepts the spec; Hypothesis matches the real
     // X11 XParseColor (fails on a bad spec) and VTE (vte 0.81.0-84-gf2f37d86,
     // the gtk+/pango parser). (port.rst: xparsecolor-bad-digit)
     assert_eq!(parse_color("rgb:gg/00/00"), None); // foot -> 0x00_00_00
@@ -425,7 +425,7 @@ mod notify {
         term.feed(b"\x1b]777;notify\x1b\\");
         assert!(term.notification_ops.is_empty());
         // foot prefix-matches via strncmp(.., param_brk - string), so `not;..`
-        // and an empty command field would fire there; st-rs requires the exact
+        // and an empty command field would fire there; hypothesis requires the exact
         // word, so both are ignored. port.rst: osc777-notify-prefix-match.
         term.feed(b"\x1b]777;not;Title;Body\x1b\\");
         term.feed(b"\x1b]777;;Title;Body\x1b\\");
@@ -600,7 +600,7 @@ mod notify {
     #[test]
     fn osc99_invalid_id_is_dropped() {
         // foot validates the i= charset [a-zA-Z0-9_-+.] (verify_kitty_id_is_valid)
-        // and keeps NULL on an invalid id; ST/RS used to accept it as-is (D).
+        // and keeps NULL on an invalid id; Hypothesis used to accept it as-is (D).
         let mut term = Terminal::new(4, 20);
         term.feed(b"\x1b]99;i=abc-1;Hi\x1b\\");
         assert_eq!(shows(&term)[0].id.as_deref(), Some("abc-1"));
@@ -691,7 +691,7 @@ mod notify {
         // A label with an em dash (U+2014 = E2 80 94) or a curly apostrophe
         // (U+2019 = E2 80 99) must survive intact: foot splits on the bytes of
         // U+2028 individually and would fragment these at their E2/80 bytes, then
-        // drop the invalid-UTF-8 tail. ST/RS splits on the real U+2028 character.
+        // drop the invalid-UTF-8 tail. Hypothesis splits on the real U+2028 character.
         term.feed("\x1b]99;i=1:d=1:p=buttons;A\u{2014}B\u{2028}Don\u{2019}t\x1b\\".as_bytes());
         assert_eq!(shows(&term)[0].actions, vec!["A\u{2014}B", "Don\u{2019}t"]);
     }
@@ -748,7 +748,7 @@ mod notify {
     fn osc99_empty_title_chunk_still_shows() {
         let mut term = Terminal::new(4, 20);
         // An empty `p=title` chunk (d=1 default): foot sets a non-NULL "" title, so
-        // the show gate (`title != NULL`) fires an empty notification. ST/RS used
+        // the show gate (`title != NULL`) fires an empty notification. Hypothesis used
         // to drop it as "no title/body text".
         term.feed(b"\x1b]99;p=title;\x1b\\");
         assert_eq!(shows(&term).len(), 1);
@@ -821,7 +821,7 @@ mod notify {
         let mut term = Terminal::new(4, 20);
         // Buttons are U+2028-separated; a label holds an em dash (U+2014 = E2 80
         // 94). foot's strtok_r splits on the bytes E2/80/A8, fragmenting the dash;
-        // st-rs splits on the real U+2028, keeping the label whole.
+        // hypothesis splits on the real U+2028, keeping the label whole.
         // (port.rst: osc99-buttons-real-u2028)
         term.feed(b"\x1b]99;i=b:d=0:p=title;Hi\x1b\\");
         term.feed("\x1b]99;i=b:d=1:p=buttons;Yes\u{2028}No\u{2014}Maybe\x1b\\".as_bytes());
@@ -834,7 +834,7 @@ mod notify {
     #[test]
     fn osc99_query_id_order_independent() {
         let mut term = Terminal::new(4, 20);
-        // `i=` AFTER `p=?`: st-rs parses all metadata before replying, so it still
+        // `i=` AFTER `p=?`: hypothesis parses all metadata before replying, so it still
         // echoes the id; foot's inline p=? would reply i=0 (it stops at p=?).
         // port.rst: osc99-query-id-order.
         term.feed(b"\x1b]99;p=?:i=foo;\x1b\\");

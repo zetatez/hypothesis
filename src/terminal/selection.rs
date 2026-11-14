@@ -1,9 +1,9 @@
 //! Text selection: track a pointer-drag range over the grid and extract its
 //! text. Ported from foot's `selection.c` (`selection_start/update`,
 //! `foreach_selected_normal`) and `extract.c` (`extract_one`), trimmed to
-//! ST/RS's scope: selection on the visible screen only (no scrollback).
+//! Hypothesis's scope: selection on the visible screen only (no scrollback).
 //!
-//! Selection coordinates are *screen* rows/cols. Because ST/RS has no
+//! Selection coordinates are *screen* rows/cols. Because Hypothesis has no
 //! scrollback, the coordinates would go stale if the grid scrolled, so the
 //! terminal clears the selection on scroll/reset/screen-switch. Normal-screen
 //! resizes preserve finalized selections, matching foot.
@@ -519,7 +519,7 @@ impl Terminal {
     }
 
     /// foot's `pixman_region_for_coords`: the rectangles a selection of `kind`
-    /// between `start` and `end` covers, as a canonical region in `out`. ST/RS
+    /// between `start` and `end` covers, as a canonical region in `out`. Hypothesis
     /// has no scrollback, so rows are absolute; foot's `rel_*_row` mapping is the
     /// identity here.
     ///
@@ -543,7 +543,7 @@ impl Terminal {
     ) {
         out.clear();
         // The one step with no foot counterpart. foot's coords are always
-        // in-grid; ST/RS reaches `selection_modify` from `selection_clip_to_screen`
+        // in-grid; Hypothesis reaches `selection_modify` from `selection_clip_to_screen`
         // with the stored coords still describing the pre-resize screen. Clipping
         // *before* the union is what keeps the region canonical for
         // `subtract_two`: a clip afterwards could leave two abutting bands with
@@ -707,7 +707,7 @@ impl Terminal {
     /// over the current selection each frame (the `MARK_FOR_RENDER` pass).
     /// Content written under a static selection can change which never-written
     /// cells are trailing, so this must run every frame regardless of whether the
-    /// geometry changed. foot intersects the region with the view first; ST/RS
+    /// geometry changed. foot intersects the region with the view first; Hypothesis
     /// has no scrollback, so the view is the grid and the clip in
     /// [`region_for_coords`](Self::region_for_coords) has already done that.
     pub fn selection_dirty_cells(&mut self) {
@@ -814,7 +814,7 @@ impl Terminal {
     /// Clear the `selected` bit over columns `[x1, x2]` of row `r`, dirtying what
     /// it touches: foot's `unmark_selected` callback, plus the grid clamp that
     /// [`region_for_coords`](Self::region_for_coords) applies to a region rect.
-    /// foot has no need of that clamp, its coords always being in-grid; ST/RS reaches
+    /// foot has no need of that clamp, its coords always being in-grid; Hypothesis reaches
     /// [`selection_clear`](Self::selection_clear) from `selection_clip_to_screen`
     /// while they still describe the pre-resize screen.
     fn unmark_row(&mut self, r: i32, x1: i32, x2: i32) {
@@ -858,7 +858,7 @@ impl Terminal {
     /// `selected` bits at their current positions, while a shift only adjusts the
     /// coords - the bits travel with the content (they ride the ring rotation in
     /// `scroll_partial`), so the shifted coords land exactly where the moved bits
-    /// end up. ST/RS has no scrollback, so a part scrolled out of the region is
+    /// end up. Hypothesis has no scrollback, so a part scrolled out of the region is
     /// gone (foot keeps it in scrollback); hence the out-of-region cancel.
     pub(crate) fn selection_scroll(&mut self, region: ScrollRegion, rows: i32, reverse: bool) {
         if !self.selection_coords_valid() {
@@ -894,7 +894,7 @@ impl Terminal {
 
     /// Whether the current selection's rows overlap the inclusive screen-row range
     /// `[row_start, row_end]`. foot's `selection_on_rows` (selection.c), simplified
-    /// to a plain interval overlap since ST/RS coords are screen-relative with no
+    /// to a plain interval overlap since Hypothesis coords are screen-relative with no
     /// scrollback wrapping.
     fn selection_on_rows(&self, row_start: i32, row_end: i32) -> bool {
         let (lo, hi) = self.selection_rows();
@@ -1240,7 +1240,7 @@ impl Terminal {
     /// Push a pair of endpoints off wide-char continuation spacers and onto whole
     /// glyphs: the earlier one back to its lead cell, the later one out past its
     /// last. foot's "expand the selection to cover the entire character" tail in
-    /// `selection_update`, which ST/RS needs a second time in
+    /// `selection_update`, which Hypothesis needs a second time in
     /// [`selection_clip_to_screen`](Self::selection_clip_to_screen) - foot never
     /// clips, having scrollback to keep the off-screen part in.
     fn expand_over_wide_chars(&self, start: Coord, end: Coord) -> (Coord, Coord) {
@@ -1559,7 +1559,7 @@ impl Terminal {
         // and primary paths reject `text[0] == '\0'` right after, so nothing is
         // copied either way. Folding that into the `Option` keeps the two cases
         // one thing for the callers. (foot's remaining caller, the pipe action,
-        // does pipe the empty string; ST/RS has no pipe action.)
+        // does pipe the empty string; Hypothesis has no pipe action.)
         (!st.out.is_empty()).then_some(st.out)
     }
 }

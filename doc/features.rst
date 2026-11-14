@@ -8,10 +8,10 @@ Features
 .. |none|  unicode:: U+2014
 .. |dot|   unicode:: U+2022
 
-ST-RS is largely based on `foot <https://codeberg.org/dnkl/foot>`__, which is the
+Hypothesis is largely based on `foot <https://codeberg.org/dnkl/foot>`__, which is the
 reference for every comparison below (behaviour and feature sets may differ
 between foot releases). foot is the baseline, so it supports everything listed;
-the tables record whether ST-RS does.
+the tables record whether Hypothesis does.
 
 
 Legend
@@ -20,7 +20,7 @@ Legend
 - |tick| -- supported / implemented.
 - |cross| -- out of scope (a deliberate omission).
 - |gap| -- missing but feasible: not done yet, no design reason against it.
-- |dot| -- not needed: no ST-RS feature would consume it, so there is nothing
+- |dot| -- not needed: no Hypothesis feature would consume it, so there is nothing
   to implement.
 - |none| -- not applicable.
 
@@ -28,8 +28,8 @@ Legend
 Scope
 =====
 
-ST-RS deliberately keeps a minimal feature set. The biggest omission is
-**scrollback / scrolling**: ST-RS keeps only the on-screen grid (no history
+Hypothesis deliberately keeps a minimal feature set. The biggest omission is
+**scrollback / scrolling**: Hypothesis keeps only the on-screen grid (no history
 buffer), so paging back, scrollback search, and reflow-on-scroll are all absent.
 
 The |cross| omissions below are intentional, and the |dot| rows are not-needed
@@ -41,7 +41,7 @@ The |cross| omissions below are intentional, and the |dot| rows are not-needed
 - URL auto-detection (distinct from the OSC-8 explicit hyperlinks that *are*
   implemented).
 - IME (preedit).
-- foot's *configurable* notifier command template (ST-RS hardcodes foot's
+- foot's *configurable* notifier command template (Hypothesis hardcodes foot's
   default ``notify-send`` invocation; the OSC 9 / OSC 777 ``notify`` path and
   the **full** OSC 99 (kitty) protocol -- buttons, activation/close reporting,
   ``p=close``/``p=alive``, ``--replace-id`` and icon caching -- *are*
@@ -55,7 +55,7 @@ The |cross| omissions below are intentional, and the |dot| rows are not-needed
 Terminal Emulation
 ==================
 
-Terminal-emulation features foot supports, and whether ST-RS implements them.
+Terminal-emulation features foot supports, and whether Hypothesis implements them.
 
 .. list-table:: Text, color & glyphs
    :header-rows: 1
@@ -63,7 +63,7 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
    :widths: 30 6 6 58
 
    * - Feature
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - SGR attributes
@@ -108,20 +108,20 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
      - ZWJ emoji, regional-indicator flags, VS-15/16.
 
        - foot uses utf8proc;
-       - ST-RS uses unicode-segmentation (UAX #29) + unicode-width.
+       - Hypothesis uses unicode-segmentation (UAX #29) + unicode-width.
    * - Threaded rendering
      - |tick|
      - |tick|
      - A pool of render threads paints the frame's dirty rows, sized to the CPU
-       count by default (foot's ``[main] workers=``; ST-RS's ``config/user.rs``
+       count by default (foot's ``[main] workers=``; Hypothesis's ``config/user.rs``
        ``render_workers``, and 0 paints on the calling thread in both).
 
        - foot posts every worker on every frame and paints nothing itself;
-       - ST-RS wakes one per dirty row beyond the first, paints from the same
+       - Hypothesis wakes one per dirty row beyond the first, paints from the same
          queue on the calling thread, and waits only for the workers that took a
          row rather than for every one it woke;
        - foot's threads all reach the one glyph cache and take its lock per cell,
-         where each ST-RS thread memoizes what it has resolved
+         where each Hypothesis thread memoizes what it has resolved
          (``doc/port.rst``).
 
        The pool takes one job besides a frame, in both: when the compositor holds
@@ -138,7 +138,7 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
    * - Bold-text-in-bright
      - |tick|
      - |tick|
-     - foot's ``bold-text-in-bright`` brightens a bold cell's foreground. ST-RS
+     - foot's ``bold-text-in-bright`` brightens a bold cell's foreground. Hypothesis
        exposes it as ``config/user.rs`` ``bold_in_bright`` (``Palette`` remaps a
        bold ANSI 0-7 cell to its bright 8-15 colour; ``Brighten`` blends toward
        white by ``bold_in_bright_amount``). Off by default, like foot.
@@ -149,7 +149,7 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
    :widths: 30 6 6 58
 
    * - Feature
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - Cursor movement
@@ -164,7 +164,7 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
      - |tick|
      - |tick|
      - foot draws the block-cursor glyph in a configurable cursor *text* colour
-       (``colors.cursor_fg``). ST-RS exposes it as ``config/user.rs``
+       (``colors.cursor_fg``). Hypothesis exposes it as ``config/user.rs``
        ``cursor_text`` (compile-time, no OSC); ``None`` keeps the reverse-video
        default (the glyph takes the cell background), through the same contrast
        guard as foot. OSC 12 still sets only the cursor block colour.
@@ -203,7 +203,7 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
    * - Scrollback buffer
      - |cross|
      - |tick|
-     - **Out of scope:** ST-RS keeps only the on-screen grid, no history.
+     - **Out of scope:** Hypothesis keeps only the on-screen grid, no history.
    * - Scrolling-back view
      - |cross|
      - |tick|
@@ -219,7 +219,7 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
    :widths: 30 6 6 58
 
    * - Feature
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - Window title (OSC 0/2)
@@ -245,9 +245,10 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
    * - Working directory (OSC 7)
      - |dot|
      - |tick|
-     - foot records the shell's CWD URI to spawn new windows / pipe commands / launch URLs in it. ST-RS has no such
-       consumer, so it silently ignores OSC 7 (incl. under tmux, which consumes OSC 7 itself and never forwards it
-       outward). Nothing would read a recorded CWD:
+     - foot records the shell's CWD URI to spawn new windows / pipe commands /
+       launch URLs in it. Hypothesis has no such consumer, so it silently
+       ignores OSC 7 (incl. under tmux, which consumes OSC 7 itself and never
+       forwards it outward). Nothing would read a recorded CWD:
 
        - no daemon or new-window action
        - fixed keybindings
@@ -268,15 +269,17 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
      - |cross|
      - |tick|
      - **Out of scope**. Inline images instead come from the kitty protocol
-       (next row); sixel is a second, unrelated encoding ST-RS does not carry.
+       (next row); sixel is a second, unrelated encoding Hypothesis does not carry.
    * - Kitty graphics protocol
      - |tick|
      - |tick|
      - APC ``ESC _ G ... ESC \``: PNG (``f=100``) and raw RGB/RGBA (``f=24``/``f=32``),
        chunked uploads (``m=1``), direct and file transmission (``t=d``/``t=f``),
        ``a=t``/``a=T``/``a=p``, cell/pixel placement with ``c``/``r``/``X``/``Y``,
-       source cropping (``x``/``y``/``w``/``h``), z-order and every ``a=d`` delete
-       variant. Placements follow scrolling, ED 2, alt-screen switches and RIS.
+       source cropping (``x``/``y``/``w``/``h``), image numbers (``I``),
+       ``p=0`` place-only uploads, ``(z, image id)`` z-order and every ``a=d``
+       delete variant. Placements follow scrolling, ED 2, alt-screen switches and
+       RIS.
        **Not implemented**: Unicode placeholders (``U=1``), ``o=z`` compression and
        shared-memory transmission -- those two queries answer ``ENOTSUP`` rather
        than claiming support (``doc/port.rst``: ``kitty-graphics-partial``).
@@ -290,11 +293,11 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
        caps, clickable buttons + ``a=`` activation and ``c=`` close reports back
        to the client, click-to-focus, ``--replace-id`` and ``p=close``/
        ``p=alive``. Only foot's *configurable* command
-       template is out of scope (ST-RS hardcodes foot's default invocation).
+       template is out of scope (Hypothesis hardcodes foot's default invocation).
    * - XTSAVE / XTRESTORE (``CSI ?Pm s`` / ``r``)
      - |tick|
      - |tick|
-     - Push/pop of DEC-private mode state, for every mode ST-RS tracks.
+     - Push/pop of DEC-private mode state, for every mode Hypothesis tracks.
    * - In-band resize notify (DEC 2048)
      - |tick|
      - |tick|
@@ -302,7 +305,7 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
    * - Theme-change report (DEC 2031 / ``CSI ?996n``)
      - |tick|
      - |tick|
-     - Reports light/dark colour-scheme changes. ST-RS is single-theme, so the
+     - Reports light/dark colour-scheme changes. Hypothesis is single-theme, so the
        query always answers dark and the change report never fires.
    * - Visibility report (DEC 2033 / ``CSI ?998n``)
      - |tick|
@@ -314,7 +317,7 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
      - |cross|
      - |tick|
      - Prompt/command marks (foot uses them for jump-to-prompt over scrollback).
-       ST-RS has no scrollback and no jump-to-prompt, so nothing would consume
+       Hypothesis has no scrollback and no jump-to-prompt, so nothing would consume
        the marks.
    * - Kitty text sizing (OSC 66)
      - |cross|
@@ -332,7 +335,7 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
    :widths: 30 6 6 58
 
    * - Feature
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - Keyboard input
@@ -373,7 +376,7 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
    :widths: 30 6 6 58
 
    * - Feature
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - Selection & clipboard
@@ -391,12 +394,18 @@ Terminal-emulation features foot supports, and whether ST-RS implements them.
      - **Out of scope:** explicit OSC 8 links only, no jump-label URL mode.
 
 
-Windowing & Wayland Integration
-===============================
+Windowing (Wayland / X11)
+=========================
+
+Both backends are compiled into the same binary and chosen at runtime
+(``HYPOTHESIS_BACKEND=wayland|x11``, else ``WAYLAND_DISPLAY`` -> Wayland, else
+``DISPLAY`` -> X11). The Wayland backend is the complete one; X11 renders the
+same terminal core through MIT-SHM ``shm_put_image`` and uses the X server's
+own xkb keymap.
 
 .. note::
 
-   No alpha / translucent-background support yet (ST-RS is always opaque).
+   No alpha / translucent-background support yet (Hypothesis is always opaque).
 
 .. list-table:: Window & desktop
    :header-rows: 1
@@ -404,13 +413,14 @@ Windowing & Wayland Integration
    :widths: 30 6 6 58
 
    * - Feature
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - On-the-fly font resize
      - |tick|
      - |tick|
-     - Ctrl+= / Ctrl+- zoom.
+     - Ctrl+= / Ctrl+- / Ctrl+0 and st's Ctrl+Shift+PageUp / PageDown / Home
+       (also Ctrl+Shift+K / J / O), one pixel per step.
    * - HiDPI font sizing
      - |tick|
      - |tick|
@@ -435,11 +445,19 @@ Windowing & Wayland Integration
      - |cross|
      - |tick|
      - Single seat only.
+   * - X11 backend
+     - |tick|
+     - |cross|
+     - Core X11 window with ICCCM/EWMH properties, MIT-SHM damage uploads
+       (``HYPOTHESIS_X11_NO_SHM=1`` forces ``put_image``), X selections, OSC 52 and
+       the server keymap via ``libxkbcommon-x11``. **Not implemented**: DnD,
+       ``wp_cursor_shape``/OSC 22 pointer shapes, interactive OSC 99 report
+       tracking, and ``INCR`` clipboard transfers.
 
 Protocol Support
 ----------------
 
-Every Wayland protocol foot binds, and whether ST-RS implements it. See
+Every Wayland protocol foot binds, and whether Hypothesis implements it. See
 ``plan_protocol.rst`` for the full per-protocol analysis. (Note: some |tick|
 protocols still have a missing sub-feature called out in the notes -- e.g.
 Compose on ``wl_seat``.)
@@ -450,7 +468,7 @@ Compose on ``wl_seat``.)
    :widths: 26 6 6 62
 
    * - Protocol
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - ``wl_compositor``
@@ -460,7 +478,7 @@ Compose on ``wl_seat``.)
    * - ``wl_subcompositor``
      - |dot|
      - |tick|
-     - CSD / search / scrollback / URL-overlay subsurfaces all out of scope; ST-RS has one surface.
+     - CSD / search / scrollback / URL-overlay subsurfaces all out of scope; Hypothesis has one surface.
    * - ``wl_shm``
      - |tick|
      - |tick|
@@ -487,7 +505,7 @@ Compose on ``wl_seat``.)
    :widths: 26 6 6 62
 
    * - Protocol
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - ``xdg-shell`` (``xdg_wm_base``)
@@ -510,13 +528,13 @@ Compose on ``wl_seat``.)
    :widths: 26 6 6 62
 
    * - Protocol
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - ``xdg-decoration-v1``
      - |tick|
      - |tick|
-     - Requests ``SERVER_SIDE`` decorations (the only decorated path, since ST-RS draws no CSD).
+     - Requests ``SERVER_SIDE`` decorations (the only decorated path, since Hypothesis draws no CSD).
    * - ``xdg-output-v1``
      - |dot|
      - |tick|
@@ -541,7 +559,7 @@ Compose on ``wl_seat``.)
    :widths: 26 6 6 62
 
    * - Protocol
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - ``xdg-activation-v1``
@@ -565,14 +583,14 @@ Compose on ``wl_seat``.)
    * - ``single-pixel-buffer-v1``
      - |dot|
      - |tick|
-     - Overlay-tint allocation optimisation; ST-RS does the visual-bell flash inline on the main buffer.
+     - Overlay-tint allocation optimisation; Hypothesis does the visual-bell flash inline on the main buffer.
    * - ``xdg-toplevel-icon-v1``
      - |tick|
      - |tick|
      - Pixel-buffer icon: a procedural mark (black field, grey border,
        centered ``>_`` shell prompt) rasterised on demand at every size the compositor requests,
        keeping a buffer for each so it can show several at once - small titlebar,
-       larger task switcher. foot sets it by name; ST-RS draws its own.
+       larger task switcher. foot sets it by name; Hypothesis draws its own.
    * - ``xdg-system-bell-v1``
      - |tick|
      - |tick|
@@ -586,11 +604,11 @@ Compose on ``wl_seat``.)
    * - ``xdg-toplevel-tag-v1``
      - |dot|
      - |tick|
-     - Session-management tag (foot default-off); ST-RS has no CLI/config to supply one.
+     - Session-management tag (foot default-off); Hypothesis has no CLI/config to supply one.
    * - ``ext-background-effect-v1``
      - |dot|
      - |tick|
-     - Background blur; needs a translucent background (ST-RS is always opaque).
+     - Background blur; needs a translucent background (Hypothesis is always opaque).
 
 .. list-table:: Build-only dependency
    :header-rows: 1
@@ -598,7 +616,7 @@ Compose on ``wl_seat``.)
    :widths: 26 6 6 62
 
    * - Protocol
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - ``tablet-unstable-v2``
@@ -610,12 +628,14 @@ Compose on ``wl_seat``.)
 Configuration
 =============
 
-ST-RS:
-   has **no runtime configuration**: CLI arguments only (``-T title``,
-   ``-g WxH``, ``-f font``, ``-- cmd``, ``-h``, ``-v``), plus one deliberate
-   exception -- an **optional compile-time override file** (``config/user.rs``,
-   git-ignored) that is *Rust source*, ``include!``-d and type-checked rather than
-   parsed (no config parser, no dependency).
+Hypothesis:
+   has **no general runtime configuration**: CLI arguments (``-T title``,
+   ``-g WxH``, ``-f font``, ``-- cmd``, ``-h``, ``-v``), plus two deliberate
+   exceptions -- an **optional compile-time override file** (``config/user.rs``,
+   git-ignored) that is *Rust source*, ``include!``-d and type-checked rather
+   than parsed (no config parser, no dependency), and a small **runtime file
+   for fonts only** (``font``, ``font-bold``, ``font-italic``,
+   ``font-bold-italic``, ``font-size``).
 foot:
    By contrast, reads ``foot.ini`` at runtime and reloads it live.
 
@@ -625,13 +645,19 @@ foot:
    :widths: 30 6 6 58
 
    * - Feature
-     - ST-RS
+     - Hypothesis
      - foot
      - Notes
    * - Runtime config file
      - |cross|
      - |tick|
-     - foot reads/reloads ``foot.ini``. ST-RS has none -- the core scope decision.
+     - foot reads/reloads ``foot.ini``. Hypothesis has only a font-only
+       startup file (no live reload).
+   * - Fonts / font size at runtime
+     - |tick|
+     - |tick|
+     - ``~/.config/hypothesis/config`` (or ``$HYPOTHESIS_CONFIG``); CLI and
+       compile-time defaults still layer around it.
    * - CLI arguments
      - |tick|
      - |tick|
@@ -643,16 +669,16 @@ foot:
    * - Configurable keybindings
      - |tick|
      - |tick|
-     - foot via ``foot.ini``; ST-RS via ``config/user.rs`` (compile-time, structured Rust, no CLI surface).
+     - foot via ``foot.ini``; Hypothesis via ``config/user.rs`` (compile-time, structured Rust, no CLI surface).
    * - Colour scheme / theme
      - |tick|
      - |tick|
-     - foot runtime ``[colors]``; ST-RS compile-time ``Palette`` defaults
+     - foot runtime ``[colors]``; Hypothesis compile-time ``Palette`` defaults
        (built-ins mirror the user's foot ``[colors-dark]``).
    * - Render worker count
      - |tick|
      - |tick|
-     - foot runtime ``[main] workers=``; ST-RS compile-time ``config/user.rs``
+     - foot runtime ``[main] workers=``; Hypothesis compile-time ``config/user.rs``
        ``render_workers``. Both default to the CPU count.
 
 

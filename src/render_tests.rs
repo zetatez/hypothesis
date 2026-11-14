@@ -985,7 +985,7 @@ fn blink_dims_on_off_phase() {
 
 /// foot dims a blinking cell on the off-phase unconditionally, including the
 /// cell under the cursor (render.c runs before the cursor is drawn).
-/// ST/RS used to exempt the cursor cell. A beam cursor draws over the cell
+/// Hypothesis used to exempt the cursor cell. A beam cursor draws over the cell
 /// rather than repainting it, so what differs between the phases is the glyph
 /// itself - the claim being made. A block cursor would compare its own fill
 /// instead, which is `blink_off_dims_block_cursor_fill`'s job.
@@ -1350,7 +1350,7 @@ fn dangling_wide_lead_still_paints_overwritten_neighbour() {
 }
 
 /// Overwriting a wide char's lead with a narrow one leaves the old continuation
-/// spacer orphaned in the grid. foot (and ST/RS) size a cell by the glyph's own
+/// spacer orphaned in the grid. foot (and Hypothesis) size a cell by the glyph's own
 /// width, not by counting trailing spacers, so the narrow cell must paint only
 /// its own column - the orphan renders blank. Regression for the "narrow glyph
 /// stretched across the orphaned spacer" bug.
@@ -2101,7 +2101,7 @@ fn pt_to_px_matches_foot() {
 }
 
 /// The cursor blink runs on its own phase, independent of the text-blink phase
-/// (foot keeps two timers; ST/RS no longer shares one). With the text phase held
+/// (foot keeps two timers; Hypothesis no longer shares one). With the text phase held
 /// ON, flipping only the cursor phase must show/hide the cursor.
 #[test]
 fn cursor_blink_phase_independent_of_text() {
@@ -2277,7 +2277,7 @@ fn selection_highlights_cells() {
 /// unconditionally and ignores `cell->attrs.reverse` (render.c), so a
 /// selected cell with SGR-7 reverse highlights identically to one without it.
 /// A single custom channel (OSC 17/19) keeps the other channel's cell colour
-/// and DOES honour the cell reverse for it. Regression for M-REN-2: st-rs used
+/// and DOES honour the cell reverse for it. Regression for M-REN-2: hypothesis used
 /// to apply the cell reverse twice (in `cell_colors` then again here),
 /// cancelling it and inverting foot for a reversed selected cell.
 #[test]
@@ -2660,7 +2660,7 @@ fn glyph_run_width_is_the_cluster_maximum() {
 /// `horizontal-letter-offset` shifts the pen. foot widens `render_width` only
 /// when the glyph reaches past the cell box (`render_cell`), so the shifted
 /// column is clipped at the cell edge instead of painting into the right
-/// neighbour. ST-RS widened on the neighbour alone, and since the overflow test
+/// neighbour. Hypothesis widened on the neighbour alone, and since the overflow test
 /// reads the unshifted pen the cell still counted as confined - so the bled
 /// column was never scrubbed.
 #[test]
@@ -2690,7 +2690,7 @@ fn letter_offset_cannot_push_a_fitting_glyph_into_the_neighbour() {
 /// A font *should* offset a mark back from the pen, which by then sits after the
 /// base. One that offsets forward from zero instead would have its mark drawn
 /// over the *next* cell, so foot pulls a non-negative offset back by a cell
-/// (`render_cell`: `if (i > 0 && glyph->x >= 0 && cell_cols == 1)`). ST-RS had no
+/// (`render_cell`: `if (i > 0 && glyph->x >= 0 && cell_cols == 1)`). Hypothesis had no
 /// equivalent - and Kiwari Mono's U+0301 is exactly such a mark (zero advance,
 /// positive bearing, no GPOS), so `e` + U+0301 accented the neighbour.
 #[test]
@@ -2721,7 +2721,7 @@ fn combining_mark_offset_forward_is_pulled_back_a_cell() {
 /// `horizontal-letter-offset` shifts the run's first glyph only (foot's
 /// `letter_x_ofs = i == 0 ? term->font_x_ofs : 0` in `render_cell`): the knob
 /// moves the cell's ink as a whole, and a mark is already placed against the pen
-/// its base advanced. ST-RS shifted every glyph, which kept the mark aligned with
+/// its base advanced. Hypothesis shifted every glyph, which kept the mark aligned with
 /// the base where foot separates them.
 #[test]
 fn letter_offset_shifts_only_the_first_glyph_of_a_run() {
@@ -2787,7 +2787,7 @@ fn wide_cell_steps_its_pen_one_column_per_glyph() {
 /// `attrs_to_font(term, &cell->attrs)` - the face it also draws the glyph from -
 /// and hands it to `draw_underline`, which reads `font->underline.*` off it. So a
 /// family whose bold master carries different `post` metrics underlines bold text
-/// at its own row and weight; ST-RS drew every cell at the regular face's.
+/// at its own row and weight; Hypothesis drew every cell at the regular face's.
 ///
 /// Liberation Mono is such a family (in my tests its bold underline sits a row
 /// higher and is twice as thick). Self-skips where it is absent, or where the two
@@ -2798,8 +2798,7 @@ fn bold_cell_underlines_with_the_bold_face() {
         fonts: vec![crate::args::FontEntry {
             family: Some("Liberation Mono".to_string()),
             size_px: None,
-            bold: None,
-            italic: None,
+            ..Default::default()
         }],
     };
     let Ok(font) = Font::load(&spec, 16.0) else {
@@ -2940,7 +2939,7 @@ fn fill_clips_to_the_buffer() {
 
 /// foot's `render_cell` sets a clip region over the cell before the background
 /// fill and drops it only after the cursor, so the glyph, the underline, the
-/// strikeout AND the cursor are all bounded by the cell. ST-RS applied that
+/// strikeout AND the cursor are all bounded by the cell. Hypothesis applied that
 /// bound inside the glyph blit alone and left `fill` clipped to the buffer, so
 /// a primitive whose geometry overhangs the cell painted into the neighbouring
 /// row or column. The beam cursor is the reachable case: its bar spans the font
@@ -3078,7 +3077,7 @@ fn dashed_underline_uses_ceil_dash_width() {
 
 /// foot's dotted underline is a fixed per-cell pattern of `per_cell` square
 /// `t`-sized dots evenly spread across the cell (render.c
-/// `draw_styled_underline`, `UNDERLINE_DOTTED`), drawn once per cell. ST/RS used
+/// `draw_styled_underline`, `UNDERLINE_DOTTED`), drawn once per cell. Hypothesis used
 /// a free-running `t`-on/`t`-off scan that could leave a truncated dot at the
 /// cell's right edge.
 ///
@@ -3092,7 +3091,7 @@ fn dashed_underline_uses_ceil_dash_width() {
 /// that the dotted arm is the one style ignoring `cols`, painting a single
 /// cell's pattern under a double-width cell where foot's `ceil_w` drives the
 /// others; and the cells too narrow for a dot and its gap, which fall to the
-/// `per_cell` floor that ST-RS needs for a divisor foot does not have (it
+/// `per_cell` floor that Hypothesis needs for a divisor foot does not have (it
 /// computes the leftover spread where foot walks a scratch array).
 #[test]
 fn dotted_underline_pattern_matches_foot_across_the_domain() {
@@ -3175,7 +3174,7 @@ fn dotted_underline_pattern_matches_foot_across_the_domain() {
 /// foot's curly underline peaks *toward the text* at the middle of the run and
 /// sits at the bottom of its band at the run's edges: its enabled trapezoid pair
 /// (`draw_styled_underline`, `UNDERLINE_CURLY`, the branch commented "characters
-/// sit on top of the curlies") runs `bot` -> `top` -> `bot`. ST-RS draws the
+/// sit on top of the curlies") runs `bot` -> `top` -> `bot`. Hypothesis draws the
 /// same wave, and had it half a period out of step - peaking at the cell edges
 /// instead. Pins the phase, which the reference-image tests cannot see (they
 /// only check that curly ink of the right colour appears).
@@ -3251,7 +3250,7 @@ fn curly_underline_stays_inside_its_band() {
 /// offsets each trapezoid's two edges by `+/- th` vertically, and derives `th`
 /// from the run's width and the band's height so that what the stroke measures
 /// perpendicular to itself is `thickness`. So a column paints more than
-/// `thickness` rows once the wave is steep, where ST-RS painted exactly
+/// `thickness` rows once the wave is steep, where Hypothesis painted exactly
 /// `thickness` at every width.
 ///
 /// Two runs a factor of four apart in width at one thickness: the narrow one's
@@ -3277,7 +3276,7 @@ fn curly_underline_stroke_thickens_with_the_slope() {
 /// where a trapezoid meets `bot` it leans past it: its second one runs `half_x`
 /// -> `full_x`, and at the band's bottom scanline that edge is already past
 /// `full_x` (`draw_styled_underline`, `UNDERLINE_CURLY`). What trims the lean is
-/// the cell clip, which foot sets around the same draw - so ST-RS draws the
+/// the cell clip, which foot sets around the same draw - so Hypothesis draws the
 /// column and leaves it to `fill`, rather than stopping at the run's last one.
 #[test]
 fn curly_underline_leans_past_the_run_end() {
@@ -3297,7 +3296,7 @@ fn curly_underline_leans_past_the_run_end() {
 /// foot clamps its unclamped `underline_offset` at each draw site, with that
 /// site's own thickness: `cell_height - thickness` for a single line
 /// (`draw_underline`), `cell_height - thickness * 3` for the double and curly
-/// styles, which need room for the whole band (`draw_styled_underline`). ST-RS
+/// styles, which need room for the whole band (`draw_styled_underline`). Hypothesis
 /// used to pre-clamp once on `Font` with the underline thickness, which silently
 /// gave the underline *cursor* the wrong base.
 #[test]
@@ -3350,7 +3349,7 @@ fn underline_is_clamped_into_the_cell() {
 /// foot leaves the render width at the cell box for a cell with no right
 /// neighbour (`render_cell`: the widening is gated on `cols_left > cell_cols`),
 /// so a glyph in the last column is clipped at the grid's right edge rather than
-/// bleeding into the margin. ST-RS widened the clip unconditionally.
+/// bleeding into the margin. Hypothesis widened the clip unconditionally.
 #[test]
 fn last_column_glyph_is_clipped_at_the_grid_edge() {
     // A 2px glyph in a 1px cell: it wants to bleed one pixel to the right.
@@ -3434,7 +3433,7 @@ fn osc8_link_underline_follows_config() {
         false
     };
 
-    // Default (foot's `url-mode`, and ST/RS has no URL mode): the link is NOT
+    // Default (foot's `url-mode`, and Hypothesis has no URL mode): the link is NOT
     // underlined, but it stays clickable (the URI is still stored). Spelled out,
     // as the always case below is - a build that configures the flag on would
     // otherwise seed this terminal with it.
@@ -3910,11 +3909,11 @@ fn a_posted_task_runs_on_a_render_thread_before_the_wait_returns() {
 }
 
 /// Render a sampler of styles to a PPM for manual inspection. Gated on the
-/// `STRS_DUMP` env var so the normal test run doesn't touch the filesystem.
-/// Run: `STRS_DUMP=1 cargo test dump_styles_ppm`
+/// `HYPOTHESIS_DUMP` env var so the normal test run doesn't touch the filesystem.
+/// Run: `HYPOTHESIS_DUMP=1 cargo test dump_styles_ppm`
 #[test]
 fn dump_styles_ppm() {
-    if std::env::var_os("STRS_DUMP").is_none() {
+    if std::env::var_os("HYPOTHESIS_DUMP").is_none() {
         return;
     }
     let font = Font::load(&crate::args::FontSpec::default(), 18.0).expect("font");
@@ -3944,10 +3943,10 @@ fn dump_styles_ppm() {
 }
 
 /// Dump CJK + emoji fallback to a PPM for manual inspection (needs the Noto
-/// fallback fonts present). Run: `STRS_DUMP=1 cargo test dump_fallback_ppm`
+/// fallback fonts present). Run: `HYPOTHESIS_DUMP=1 cargo test dump_fallback_ppm`
 #[test]
 fn dump_fallback_ppm() {
-    if std::env::var_os("STRS_DUMP").is_none() {
+    if std::env::var_os("HYPOTHESIS_DUMP").is_none() {
         return;
     }
     let font = Font::load(&crate::args::FontSpec::default(), 24.0).expect("font");
@@ -3969,10 +3968,10 @@ fn dump_fallback_ppm() {
 }
 
 /// Dump combining-character clusters for manual inspection.
-/// Run: `STRS_DUMP=1 cargo test dump_combining_ppm`
+/// Run: `HYPOTHESIS_DUMP=1 cargo test dump_combining_ppm`
 #[test]
 fn dump_combining_ppm() {
-    if std::env::var_os("STRS_DUMP").is_none() {
+    if std::env::var_os("HYPOTHESIS_DUMP").is_none() {
         return;
     }
     let font = Font::load(&crate::args::FontSpec::default(), 24.0).expect("font");

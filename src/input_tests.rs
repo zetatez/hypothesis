@@ -504,7 +504,7 @@ fn virtual_modifiers_are_stripped() {
 #[test]
 fn key_repeats_consults_keymap() {
     // foot gates auto-repeat on xkb_keymap_key_repeats. With no keymap compiled,
-    // ST/RS allows repeat (the pre-keymap default).
+    // Hypothesis allows repeat (the pre-keymap default).
     assert!(Keyboard::new().key_repeats(EV_A));
 
     let Some(us) = us_keyboard() else {
@@ -525,7 +525,7 @@ fn ctrl_digit_emits_csi27() {
     // with the digit's keysym (49/57/48). (Ctrl+2 *does* transform -> NUL, so it
     // stays a control byte.) `press` exercises `key()` directly, i.e. the
     // fallthrough after binding matching - end-to-end, Ctrl+0 is the font-reset
-    // binding (in both foot and ST/RS) and never reaches this layer unless that
+    // binding (in both foot and Hypothesis) and never reaches this layer unless that
     // binding is disabled (see port.rst ``ctrl-digit-csi27``).
     let Some(mut us) = us_keyboard() else {
         return;

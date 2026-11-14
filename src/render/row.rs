@@ -173,7 +173,7 @@ pub const NOT_ON_SCREEN: i32 = -1;
 /// blink decisions taken once for the whole frame.
 ///
 /// foot's `render_row`/`render_cell` are handed the `terminal` and read all of
-/// this off it as they go, on the worker thread. ST/RS's row paint runs with no
+/// this off it as they go, on the worker thread. Hypothesis's row paint runs with no
 /// terminal in hand - a worker holds one row and one band of the frame, nothing
 /// else - so the same set is gathered here, once, and shared by every row.
 ///
@@ -281,7 +281,7 @@ pub(super) fn paint_row(
     // (render.c), not by rescanning the whole grid each frame; we mirror that
     // by reporting it from the paint loop below. A frame that paints no blink cell
     // does *not* stop blinking - only a blink tick that finds none remaining does
-    // (foot's `fdm_blink` self-disarm; ST/RS's `on_blink_tick`). A cell left
+    // (foot's `fdm_blink` self-disarm; Hypothesis's `on_blink_tick`). A cell left
     // alone counts as painted, foot having painted it; the composer's scan
     // reports the ones it spared itself (`PaintedCells::settle_rows`).
     let mut painted_blink = false;
@@ -539,7 +539,7 @@ pub(super) fn paint_row(
             // url.style != NONE)`), in the configured `url.style` (default
             // DOTTED) and the colour resolved with the cell's (`PaintColors`).
             // The terminal sets the `url` bit only when the `osc8_underline`
-            // config is on (foot's `url.osc8-underline=always`); ST/RS has no
+            // config is on (foot's `url.osc8-underline=always`); Hypothesis has no
             // URL mode, so the default leaves it unset and links are not
             // underlined here.
             if attrs.url() && URL_STYLE != UnderlineStyle::None {

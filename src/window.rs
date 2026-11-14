@@ -74,7 +74,7 @@ const MIME_UTF8: &str = "text/plain;charset=utf-8";
 /// The Wayland `app_id` (and the `--app-name` passed to `notify-send`). foot uses
 /// its own app-id here so the compositor and notification daemon can attribute
 /// the window/notification to the terminal.
-const WINDOW_APP_ID: &str = "st-rs";
+pub const WINDOW_APP_ID: &str = "hypothesis";
 
 /// MIME types we *offer* on our own selections, matching foot's set. Beyond the
 /// standard `text/plain` forms, GTK/Qt apps and Emacs request the X11-atom-style
@@ -153,11 +153,11 @@ impl OfferMime {
 /// and run the remainder as commands). BS, DEL and NUL are stripped only when not
 /// bracketed (foot keeps them in bracketed paste). When not bracketed, newlines
 /// are normalised to CR (`\n` and `\r\n` -> `\r`) so each pasted line acts as Enter.
-fn sanitize_paste(data: &[u8], bracketed: bool) -> Vec<u8> {
+pub fn sanitize_paste(data: &[u8], bracketed: bool) -> Vec<u8> {
     // One-shot form of the streaming sanitiser, so the classification rules
     // live in one place: the whole selection is one chunk and a trailing
     // deferred `\r` flushes at "EOF". foot likewise has a single sanitiser
-    // (`fdm_receive`); the buffered callers are the ST/RS-only paths.
+    // (`fdm_receive`); the buffered callers are the Hypothesis-only paths.
     let mut out = Vec::with_capacity(data.len());
     let mut pending_cr = false;
     sanitize_stream(&mut pending_cr, bracketed, data, &mut out);
@@ -260,7 +260,7 @@ fn decode_one_uri(line: &[u8], quote: bool, add_space: &mut bool, out: &mut Vec<
 /// How received offer chunks are decoded on their way to the consumer: foot's
 /// `clipboard_receive::decoder` hook (`fdm_receive_decoder_{plain,uri}`),
 /// chosen by the offer's MIME type. Every foreign receive streams; nothing
-/// holds the whole value (foot carries a partial line at most, ST/RS the same).
+/// holds the whole value (foot carries a partial line at most, Hypothesis the same).
 enum OfferDecoder {
     /// Pass each chunk through untouched (`fdm_receive_decoder_plain`).
     Plain,
@@ -280,7 +280,7 @@ enum OfferDecoder {
 ///
 /// foot strips C0/ESC from the *raw* stream (`fdm_receive`) and only then
 /// decodes, so control bytes produced by URI percent-decoding (e.g. `%1b` ->
-/// ESC) reach the slave unstripped; ST/RS decodes first and sanitises the
+/// ESC) reach the slave unstripped; Hypothesis decodes first and sanitises the
 /// decoded output here, so those controls are stripped too - more
 /// paste-injection-hardened than foot. port.rst: paste-uri-decode-then-sanitize.
 enum OfferSink {
@@ -289,7 +289,7 @@ enum OfferSink {
     /// deferred trailing `\r` across chunks (see [`sanitize_stream`]).
     /// `bracketed` selects the sanitisation rules, captured at receive start
     /// like foot's `ctx->bracketed` (foot reads it in `fdm_receive`'s
-    /// raw-stream sanitise; ST/RS sanitises post-decode, here). The closing
+    /// raw-stream sanitise; Hypothesis sanitises post-decode, here). The closing
     /// marker re-checks the live state instead (`OfferAction::done`, foot's
     /// `receive_offer_done`).
     Paste { pending_cr: bool, bracketed: bool },
@@ -413,7 +413,7 @@ impl OfferSink {
 /// wraps the path in single quotes and escapes each inner `'` as `\'` (a strchr
 /// loop that emits each preceding run then `\'`). That `\'` escape is not robust
 /// POSIX - inside a `'...'` run a backslash is literal, so the closing `'` ends
-/// the quote and `\` survives. st-rs uses the canonical `'\''` instead, which is
+/// the quote and `\` survives. hypothesis uses the canonical `'\''` instead, which is
 /// unambiguous and correct (port.rst: uri-single-quote-escape).
 fn push_single_quoted(out: &mut Vec<u8>, bytes: &[u8]) {
     out.push(b'\'');
@@ -434,10 +434,10 @@ enum PasteKind {
     Primary,
 }
 
-/// Default font size in pixels, used when `--font` gives no size: foot's 8pt
-/// default (`config_font_parse`), the same default every unsized list entry
-/// gets ([`crate::font::DEFAULT_ENTRY_PX`]).
-const FONT_PX: f32 = crate::font::DEFAULT_ENTRY_PX;
+/// Default font size in pixels, used when `--font` gives no size: 24 device
+/// pixels, matching suckless st's default `pixelsize=24`, the same default
+/// every unsized list entry gets ([`crate::font::DEFAULT_ENTRY_PX`]).
+pub const FONT_PX: f32 = crate::font::DEFAULT_ENTRY_PX;
 
 /// Fixed-point unit for the buffer scale: the scale is stored as an integer
 /// number of 1/120ths (`scale_120`), matching the `wp_fractional_scale_v1` wire
@@ -449,26 +449,23 @@ const FONT_PX: f32 = crate::font::DEFAULT_ENTRY_PX;
 /// the font pixel size (`base_font_px x scale_120 / 120`), intrinsic to swash.
 const SCALE_UNIT: i32 = 120;
 
-/// How much Ctrl+=/Ctrl+- change the (logical) font size per press (foot's
-/// `font-size-adjustment`, default 0.5pt). `base_font_px` is logical pixels, so
-/// the point step converts at 96 dpi (`pt * 96/72`); foot's 0.5pt default is
-/// ~0.667 logical px.
-const FONT_SIZE_ADJUSTMENT_PT: f32 = match crate::defaults::resolve().font_size_adjustment {
-    Some(v) => v,
-    None => 0.5,
-};
-const ZOOM_STEP_PX: f32 = FONT_SIZE_ADJUSTMENT_PT * 96.0 / 72.0;
+/// How much one zoom press (Ctrl+= / Ctrl+- and st's Ctrl+Shift+`Page_Up` /
+/// `Page_Down` / `K` / `J`) changes the font size: one device pixel, exactly as
+/// suckless st's `zoom` adds `arg.f` to the used `FC_PIXEL_SIZE`. st steps in
+/// pixels rather than points, so the step does not vary with the display DPI,
+/// and one press always moves the raster by a whole pixel.
+pub const ZOOM_STEP_PX: f32 = 1.0;
 /// Clamp range for the zoomable font size, in logical pixels.
-const FONT_PX_MIN: f32 = 6.0;
-const FONT_PX_MAX: f32 = 72.0;
+pub const FONT_PX_MIN: f32 = 6.0;
+pub const FONT_PX_MAX: f32 = 72.0;
 
 /// Text-blink (SGR 5) half-period, milliseconds (~twice a second). The cursor
 /// blink runs on a separate timer at [`CURSOR_BLINK_RATE_MS`] - foot keeps the
 /// two independent (`blink` vs `cursor_blink`), so they need not share a phase.
-const BLINK_INTERVAL_MS: i32 = 500;
+pub const BLINK_INTERVAL_MS: i32 = 500;
 /// Cursor-blink half-period, milliseconds (foot's `cursor.blink-rate`, default
 /// 500). Independent of the text-blink rate above.
-const CURSOR_BLINK_RATE_MS: i32 = match crate::defaults::resolve().cursor_blink_rate_ms {
+pub const CURSOR_BLINK_RATE_MS: i32 = match crate::defaults::resolve().cursor_blink_rate_ms {
     Some(ms) if ms > i32::MAX as u64 => i32::MAX,
     Some(ms) => ms as i32,
     None => 500,
@@ -488,14 +485,14 @@ const BELL_URGENT: bool = match crate::defaults::resolve().bell_urgent {
 };
 /// How long a drag-resize must pause before its size is applied and the child
 /// told about it, milliseconds. foot's `resize-delay-ms`, default 100
-/// (`config.c`); ST/RS does not make it configurable.
+/// (`config.c`); Hypothesis does not make it configurable.
 const RESIZE_DELAY_MS: i32 = 100;
 /// Synchronized-output safety timeout, milliseconds: force-release a sync
 /// update the application never ended (foot does the same).
 const SYNC_TIMEOUT_MS: i32 = 1000;
 /// Max gap between clicks counted as a double/triple click, milliseconds.
 /// Matches foot's hard-coded 300 ms button-count window.
-const MULTI_CLICK_MS: i64 = match crate::defaults::resolve().multi_click_ms {
+pub const MULTI_CLICK_MS: i64 = match crate::defaults::resolve().multi_click_ms {
     Some(ms) if ms > i64::MAX as u64 => i64::MAX,
     Some(ms) => ms as i64,
     None => 300,
@@ -689,7 +686,7 @@ impl PtyOut {
                     // side will hit EOF and stop the loop. Drop the backlog, but
                     // log it rather than swallowing the bytes silently.
                     eprintln!(
-                        "st-rs: PTY write failed, dropping {} byte(s): {e}",
+                        "hypothesis: PTY write failed, dropping {} byte(s): {e}",
                         self.buf.len() - self.pos
                     );
                     self.buf.clear();
@@ -815,7 +812,15 @@ pub fn run(args: &Args) -> Result<u8, BoxError> {
     // `--font` is the regular-style font list: its primary sets the family (name
     // or path) and the pixel size, its tail the fallback fonts.
     let px = args.font.size_px().unwrap_or(FONT_PX).max(1.0);
-    let font = Font::load(&args.font, px)?;
+    let font = Font::load_with(
+        &args.font,
+        [
+            args.font_bold.as_ref(),
+            args.font_italic.as_ref(),
+            args.font_bold_italic.as_ref(),
+        ],
+        px,
+    )?;
     let (cell_w, cell_h) = (font.metrics.cell_width, font.metrics.cell_height);
 
     // Resolve the requested size to a whole cell grid: a pixel size (`-g`) is
@@ -1044,7 +1049,7 @@ pub fn run(args: &Args) -> Result<u8, BoxError> {
     let toplevel = xdg_surface.get_toplevel(&qh, ());
     toplevel.set_title(args.title.clone());
     toplevel.set_app_id(state.default_app_id.clone());
-    // Ask the compositor to draw server-side decorations (titlebar/border). ST/RS
+    // Ask the compositor to draw server-side decorations (titlebar/border). Hypothesis
     // draws no CSD itself, so without this the window is borderless on
     // compositors that default to client-side decorations (e.g. GNOME/KDE). On a
     // compositor that only offers CSD this is effectively a no-op (we stay
@@ -1077,7 +1082,7 @@ pub fn run(args: &Args) -> Result<u8, BoxError> {
         state.fractional.fractional_scale = Some(fm.get_fractional_scale(&surface, &qh, ()));
     }
 
-    // Mark the surface fully opaque. ST/RS always renders opaque (it has no
+    // Mark the surface fully opaque. Hypothesis always renders opaque (it has no
     // transparency, see port.rst osc11-alpha), so the compositor can skip
     // compositing whatever is behind the window. foot does the same in
     // `wayl_win_alpha_changed` whenever the surface is opaque, using an
@@ -2393,7 +2398,7 @@ impl State {
 /// the way [`render::RenderScratch`] is out of the paint pass - but not on the
 /// same grounds. `RenderScratch` mirrors a lifetime foot has: `buf->dirty[]`
 /// survives a buffer's trip through the reuse chain, cleared rather than fini'd
-/// (shm.c). That region is ST/RS's `buffers[idx].dirty`, not anything held here;
+/// (shm.c). That region is Hypothesis's `buffers[idx].dirty`, not anything held here;
 /// everything here answers to something foot builds fresh - the local region in
 /// `reapply_old_damage`, the `scroll_damage` list it frees each frame, and the
 /// rect arrays pixman allocates inside a region op.
@@ -2633,7 +2638,7 @@ impl Presenter {
                     // in the frame with nowhere else to put it.
                     self.warned_slow_release = true;
                     eprintln!(
-                        "st-rs: compositor is not releasing buffers immediately; \
+                        "hypothesis: compositor is not releasing buffers immediately; \
                          expect lower rendering performance"
                     );
                 }
@@ -2738,7 +2743,7 @@ impl Presenter {
 /// what the test checks against a full render is the production reconcile,
 /// not a copy of it. foot draws no such line (`grid_render` acquires, composes,
 /// attaches and commits in one function): the operations and their order are
-/// foot's, the boundary is ST/RS's.
+/// foot's, the boundary is Hypothesis's.
 ///
 /// `force_full` carries the caller's own reasons for a full repaint (relayout /
 /// scale / zoom, the flash edges); the terminal's (`render_full`) and the
@@ -2786,7 +2791,7 @@ fn compose_frame(
     //    neighbours of overflowing glyphs. foot's grid_render dirties only the
     //    cursor at its top (right after shm_get_buffer); it runs
     //    selection_dirty_cells and the overflowing_glyphs pre-pass AFTER
-    //    reapply_old_damage and the scroll loop (render.c). st-rs hoists all
+    //    reapply_old_damage and the scroll loop (render.c). hypothesis hoists all
     //    three to the top, so the reconcile scan below sees what they dirtied
     //    and foot's does not (port.rst: cosmetic-accepted).
     term.dirty_cursor();
@@ -3324,7 +3329,7 @@ fn copy_rects(dst: &mut [u8], src: &[u8], width: i32, rects: &[BoxI]) {
 /// (the memmove path). The scrolled-out rows are left for the cell renderer to
 /// repaint (they were erased and marked dirty). `buf` is ARGB8888, `width`/
 /// `height` device pixels, `cell_h` the cell height.
-fn scroll_pixels(
+pub fn scroll_pixels(
     buf: &mut [u8],
     width: i32,
     height: i32,
@@ -3364,13 +3369,13 @@ fn scroll_pixels(
 }
 
 /// Anonymous, writable shm-backing file via `memfd_create` (foot's approach:
-/// `shm.c` uses `memfd_create(..., MFD_CLOEXEC | MFD_ALLOW_SEALING)`; ST/RS
+/// `shm.c` uses `memfd_create(..., MFD_CLOEXEC | MFD_ALLOW_SEALING)`; Hypothesis
 /// does not need sealing). An anonymous in-memory file has no path - nothing
 /// to create, unlink or race against (a named temp file in the `/tmp` fallback
 /// could be a pre-planted symlink). The name is only a debugging label
 /// (visible in `/proc/self/fd`), not a filesystem path.
 fn shm_file() -> std::io::Result<File> {
-    let fd = unsafe { libc::memfd_create(c"st-rs-shm".as_ptr(), libc::MFD_CLOEXEC) };
+    let fd = unsafe { libc::memfd_create(c"hypothesis-shm".as_ptr(), libc::MFD_CLOEXEC) };
     if fd < 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -3416,7 +3421,7 @@ impl Drop for IconBuffer {
     }
 }
 
-/// Paint ST/RS's procedural window icon into a `size`x`size` ARGB8888 buffer: an
+/// Paint Hypothesis's procedural window icon into a `size`x`size` ARGB8888 buffer: an
 /// opaque black field with a 50%-grey border, and a 75%-grey shell prompt `>_`
 /// scaled to fill the field and centred (the `>` is three squares stepped into a
 /// chevron, the `_` a single bar). The glyph is sized from `size` so it fills the
@@ -3544,7 +3549,7 @@ impl State {
                     icon.add_buffer(&b.buffer, 1);
                     buffers.push(b);
                 }
-                Err(e) => eprintln!("st-rs: window icon {size}px: {e}"),
+                Err(e) => eprintln!("hypothesis: window icon {size}px: {e}"),
             }
         }
         // An icon with no buffer would reset the toplevel to its default; skip.
@@ -3876,7 +3881,7 @@ struct Timers {
     // Interactive-resize settle (foot's `resize_timeout_fd`): a one-shot re-armed
     // on every configure of a drag, so it fires only once the drag pauses. That
     // is when the child is told its new size and the pre-drag grid goes back.
-    // foot creates and destroys the timerfd around a drag; ST/RS keeps it with
+    // foot creates and destroys the timerfd around a drag; Hypothesis keeps it with
     // the rest, armed or not.
     resize_timer: TimerFd,
 }
@@ -4034,7 +4039,7 @@ struct Fractional {
     fractional_scale: Option<fractional_scale::WpFractionalScaleV1>,
     /// Latest `wp_fractional_scale_v1.preferred_scale` (already in 1/120 units,
     /// the protocol's own encoding -- stored verbatim). `None` until the first
-    /// event arrives, when ST/RS falls back to the integer output scale.
+    /// event arrives, when Hypothesis falls back to the integer output scale.
     preferred_120: Option<i32>,
 }
 
@@ -4049,7 +4054,7 @@ struct State {
     // version here, so the pair would be redundant.
     fixes: Option<wl_fixes::WlFixes>,
     // Server-side window decorations via xdg-decoration. We request SERVER_SIDE
-    // so the compositor draws the titlebar/border; ST/RS draws no client-side
+    // so the compositor draws the titlebar/border; Hypothesis draws no client-side
     // decorations of its own, so without this the window is borderless on
     // compositors that default to CSD (GNOME/KDE). Both absent if the manager
     // isn't advertised; the toplevel decoration is held so the negotiated mode
@@ -4240,7 +4245,7 @@ impl State {
         // Opt-in, like foot's `bell.urgent` (default off).
         //
         // When the compositor does not implement xdg-activation the request is
-        // dropped. foot falls back to painting its margins red; ST/RS has no
+        // dropped. foot falls back to painting its margins red; Hypothesis has no
         // margin painting to hang that on, so the hint is simply lost (see
         // `bell-urgent-no-red-margins` in `doc/port.rst`).
         //
@@ -4253,7 +4258,7 @@ impl State {
         }
         // Audible/system bell: hand our surface to the compositor so it produces
         // the desktop's configured bell feedback. Unconditional, like foot's
-        // `bell.system_bell` (default on; ST/RS has no runtime config).
+        // `bell.system_bell` (default on; Hypothesis has no runtime config).
         if let (Some(mgr), Some(surface)) = (&self.system_bell_mgr, &self.surface) {
             mgr.ring(Some(surface));
         }
@@ -4295,7 +4300,7 @@ impl State {
         let grid_changed = cols != self.layout.cols || rows != self.layout.rows;
         // Whether this layout is a resize at all: foot's `render_resize` returns
         // before doing anything unless the buffer size, the scale or the cell size
-        // changed. ST/RS has no such return - `relayout` also runs for a configure
+        // changed. Hypothesis has no such return - `relayout` also runs for a configure
         // that changes nothing but the activation state, one of which arrives on
         // every focus change - so what sits below foot's return is gated on the
         // same comparison, against the set the last `relayout` applied.
@@ -4373,7 +4378,7 @@ impl State {
             // one-cell window reports. foot sets it from the same `render_resize`
             // that sets the geometry (`xdg_toplevel_set_min_size`, its
             // `min_cols`/`min_rows` of one), less the CSD border and titlebar
-            // terms, which ST/RS has no equivalent of - decoration is
+            // terms, which Hypothesis has no equivalent of - decoration is
             // server-side here.
             //
             // Advisory only: a compositor is free to configure a smaller size
@@ -4429,7 +4434,7 @@ impl State {
             //
             // The configure that settles a drag has work at unchanged dimensions
             // too - it is what puts the pre-drag grid back - which is what foot's
-            // `RESIZE_FORCE` buys past an early-out ST/RS does not have. The rest
+            // `RESIZE_FORCE` buys past an early-out Hypothesis does not have. The rest
             // of what that forced pass does is not wanted (port.rst:
             // `drag-end-forced-resize`).
             if changed || self.term.resizing_interactively() {
@@ -4510,11 +4515,11 @@ impl State {
     /// monitor stays crisp), else 1x. All in 1/120ths so the comparison is exact
     /// integer.
     ///
-    /// The non-fractional fallback is st-rs's own policy and is NOT foot parity:
+    /// The non-fractional fallback is hypothesis's own policy and is NOT foot parity:
     /// foot's `term_update_scale` (terminal.c) picks, in order, the
     /// fractional preferred scale, then the `wl_compositor` v6 preferred buffer
     /// scale, then the integer scale of the most-recently-entered output
-    /// (`tll_back(win->on_outputs)->scale`) - not a max over outputs. st-rs has
+    /// (`tll_back(win->on_outputs)->scale`) - not a max over outputs. hypothesis has
     /// no `preferred_buffer_scale` step and deliberately takes the max instead.
     fn recompute_scale(&mut self) {
         // The surface's output set or an output's mode may have changed; refresh
@@ -4550,7 +4555,7 @@ impl State {
     }
 
     /// Push the current output's pixel size to the terminal for the `CSI 15/19 t`
-    /// screen reports. foot uses the first entry of its `on_outputs` list; ST/RS
+    /// screen reports. foot uses the first entry of its `on_outputs` list; Hypothesis
     /// takes the first of the surface's outputs whose mode is known, or 0x0 when
     /// on no output (or no mode yet), which makes the terminal reply `;0;0` there
     /// - matching foot's empty-`on_outputs` case.
@@ -4660,7 +4665,7 @@ impl State {
     /// input.c): truncate to whole logical px first, then multiply by the
     /// scale - but foot's `term->scale` (a `struct terminal` field) is a float set
     /// to the fractional `win->scale` on the fractional path, so it keeps fractional
-    /// precision. st-rs's `scale_120 / 120` integer math floors twice, so it only
+    /// precision. hypothesis's `scale_120 / 120` integer math floors twice, so it only
     /// approximates foot on the fractional path; on the integer-HiDPI path the
     /// scale is whole and the two agree. This makes `px_x`/`px_y` (hence the
     /// SGR-pixel mouse report) device px too, and corrects cell hit-testing.
@@ -4681,7 +4686,7 @@ impl State {
         // Clamp to a valid cell, like foot's `mouse_coord_pixel_to_cell`: a
         // position in the right/bottom margin sliver (the buffer can exceed
         // cols*cell_w under a fractional scale or a fixed window size) maps to the
-        // edge cell, not to "off grid". ST/RS draws no CSD, so the whole surface is
+        // edge cell, not to "off grid". Hypothesis draws no CSD, so the whole surface is
         // the grid and every pointer event maps to a cell - foot has no off-grid
         // case for the grid surface either.
         self.pointer.col = (self.pointer.px_x / self.layout.cell_w).clamp(0, self.layout.cols - 1);
@@ -4695,7 +4700,7 @@ impl State {
     /// request when focused; use [`refresh_pointer_shape`](Self::refresh_pointer_shape)
     /// to set only on a change.
     ///
-    /// With no `wp_cursor_shape_v1` ST/RS leaves the pointer as the compositor
+    /// With no `wp_cursor_shape_v1` Hypothesis leaves the pointer as the compositor
     /// left it, where foot falls back to a client-side XCURSOR theme surface
     /// (`render_xcursor_*`) and can also hide the pointer; that fallback is not
     /// ported. port.rst: cursor-shape-no-xcursor-fallback.
@@ -4727,7 +4732,7 @@ impl State {
     /// i.e. no application mouse tracking is active, or the override modifier is
     /// held while focused (foot's `term_mouse_grabbed`) -- falling back to the
     /// arrow only when an app has enabled mouse reporting. NOTE: for an explicit
-    /// `default`/`left_ptr` OSC-22 request st-rs diverges from foot - see
+    /// `default`/`left_ptr` OSC-22 request hypothesis diverges from foot - see
     /// [`grid_pointer_shape`] for the details.
     fn effective_pointer_shape(&self) -> PointerShape {
         grid_pointer_shape(
@@ -4764,7 +4769,7 @@ impl State {
         self.timers.repeat_key = key;
         // foot's start_repeater: no repeat while the rate is 0, and the repeat
         // interval is computed in nanoseconds (1e9 / rate) for sub-millisecond
-        // accuracy - ST/RS's old ms interval (1000 / rate) rounded (e.g. rate 33
+        // accuracy - Hypothesis's old ms interval (1000 / rate) rounded (e.g. rate 33
         // -> 30 ms vs 30.30 ms).
         let rate = i64::from(self.timers.repeat_rate);
         if rate > 0 {
@@ -5072,7 +5077,7 @@ impl State {
                     ClipboardOp::Set { .. } => "write",
                     ClipboardOp::Query { .. } => "read",
                 };
-                eprintln!("st-rs: OSC 52 clipboard {dir} ignored while unfocused");
+                eprintln!("hypothesis: OSC 52 clipboard {dir} ignored while unfocused");
                 continue;
             }
             match op {
@@ -5171,7 +5176,7 @@ impl State {
     /// process reaped on close) so that activation/close events can be routed
     /// back to the client, the window raised on click, and `p=close`/`p=alive`/
     /// `--replace-id`/icon-caching all work. foot makes the command a config
-    /// template; ST/RS is config-less, so the invocation is hardcoded to foot's
+    /// template; Hypothesis is config-less, so the invocation is hardcoded to foot's
     /// default arguments.
     fn run_notification_ops(&mut self) {
         for op in std::mem::take(&mut self.term.notification_ops) {
@@ -5388,12 +5393,12 @@ impl State {
         if an.activated && an.focus {
             // With no token from the daemon, mint our own and let the compositor
             // choose between focusing and merely demanding attention - better
-            // than dropping the request, which is all ST/RS used to do.
+            // than dropping the request, which is all Hypothesis used to do.
             match an.xdg_token.take() {
                 Some(token) => self.activate_with_token(&token),
                 None => {
                     if !self.set_urgent(qh) {
-                        eprintln!("st-rs: cannot focus window: no activation token available");
+                        eprintln!("hypothesis: cannot focus window: no activation token available");
                     }
                 }
             }
@@ -5707,7 +5712,7 @@ impl State {
     /// on every wakeup); EOF, a hard error or deadline expiry completes it
     /// ([`PendingRead::finish`]). One `text/uri-list` edge vs foot: foot's
     /// timeout skips its `finish` hook and drops an unterminated final URI,
-    /// where ST/RS still decodes it (port.rst: clipboard-receive-edges).
+    /// where Hypothesis still decodes it (port.rst: clipboard-receive-edges).
     fn drain_offer_reads(&mut self, fds: &[libc::pollfd], base: usize, polled: usize) {
         let now = monotonic_ms();
         let master = self.pty.live_master();
@@ -5720,7 +5725,7 @@ impl State {
             }
             if !pr.done && now >= pr.deadline_ms {
                 eprintln!(
-                    "st-rs: no selection data received in {} s, aborting",
+                    "hypothesis: no selection data received in {} s, aborting",
                     OFFER_INACTIVITY_MS / 1000
                 );
                 pr.done = true;
@@ -5872,7 +5877,7 @@ impl State {
         }
         let Some(offer) = offer else { return };
         let mime = offer_mime(&offer);
-        // ST/RS has a single grid surface, so "over the grid" is just our
+        // Hypothesis has a single grid surface, so "over the grid" is just our
         // surface - and, like foot's `enter` (which skips a terminal whose
         // `is_sending_paste_data` is set), a window already receiving paste
         // data rejects the drop the same way as a drag outside the grid.
@@ -6036,7 +6041,7 @@ enum OfferAction {
     /// - No-usable-MIME and failed-pipe replies use the captured `bel`
     ///   (`complete_now` / the in-flight and empty fallbacks): foot
     ///   completes those inline during OSC dispatch, where the live value
-    ///   still names the query - ST/RS defers clipboard ops past chunk
+    ///   still names the query - Hypothesis defers clipboard ops past chunk
     ///   parsing, so only the capture does.
     Osc52Reply { src: u8, bel: bool },
     /// A drag-and-drop drop: paste, then `finish` + `destroy` the offer.
@@ -6238,7 +6243,7 @@ fn wl_button_to_x(button: u32) -> i32 {
 /// the shell child, so a directly-forked launcher would linger as a zombie. All
 /// allocation happens before `fork()`; the child path calls only
 /// async-signal-safe libc functions.
-fn open_url(url: &[u8]) {
+pub fn open_url(url: &[u8]) {
     let prog = CString::new("xdg-open").unwrap();
     // A URL with an embedded NUL can't be passed to exec - drop it.
     let Ok(arg) = CString::new(url) else {
@@ -7023,7 +7028,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 // protocol error, so ignore it as foot's `keyboard_enter` does:
                 // the focus it announces is of no surface of ours.
                 if surface.id().is_null() {
-                    eprintln!("st-rs: compositor sent keyboard_enter event with a NULL surface");
+                    eprintln!(
+                        "hypothesis: compositor sent keyboard_enter event with a NULL surface"
+                    );
                     return;
                 }
                 state.last_serial = serial;
@@ -7674,7 +7681,7 @@ impl Dispatch<primary_offer::ZwpPrimarySelectionOfferV1, std::sync::Mutex<OfferM
 /// A user cursor the bound protocol version cannot express counts as no user
 /// cursor at all, so the grid logic applies. That is the same one test foot makes
 /// here - `cursor_string_to_server_shape(name, shape_manager_version) != 0` -
-/// minus the XCURSOR fall-back ST-RS doesn't have (port.rst:
+/// minus the XCURSOR fall-back Hypothesis doesn't have (port.rst:
 /// `cursor-shape-no-xcursor-fallback`).
 fn grid_pointer_shape(
     osc22: Option<PointerShape>,
@@ -7717,14 +7724,14 @@ fn override_mods_held(mods: Mods, override_mods: Mods) -> bool {
 }
 
 /// foot's `scrollback.multiplier` default: scroll this many lines per wheel notch.
-/// ST/RS has no scrollback or config to change it, so it uses foot's default.
-const SCROLL_MULTIPLIER: f64 = 3.0;
+/// Hypothesis has no scrollback or config to change it, so it uses foot's default.
+pub const SCROLL_MULTIPLIER: f64 = 3.0;
 
 /// foot's `mouse_scroll_multiplier` gate, as plain inputs (testable without a
 /// `State`): the multiplier applies on the normal screen, or on the alt screen
 /// only while the terminal owns the mouse (`grabbed`) and alt-scroll (mode 1007)
 /// is on; otherwise 1.0 (e.g. an alt-screen app doing its own mouse reporting).
-fn scroll_multiplier_for(alt_screen: bool, grabbed: bool, alt_scrolling: bool) -> f64 {
+pub fn scroll_multiplier_for(alt_screen: bool, grabbed: bool, alt_scrolling: bool) -> f64 {
     if !alt_screen || (grabbed && alt_scrolling) {
         SCROLL_MULTIPLIER
     } else {
@@ -7745,7 +7752,7 @@ fn scroll_multiplier(state: &State) -> f64 {
 /// terminal has keyboard focus. Logo/Super has no bit to carry: foot's
 /// `term_mouse_down`/`_up`/`_motion` take `(shift, alt, ctrl)` and encode them
 /// as `shift?4 + alt?8 + ctrl?16`.
-fn client_mouse_mods(kbd_focus: bool, mods: Mods) -> Modifiers {
+pub fn client_mouse_mods(kbd_focus: bool, mods: Mods) -> Modifiers {
     Modifiers {
         shift: kbd_focus && mods.contains(Mods::SHIFT),
         alt: kbd_focus && mods.contains(Mods::ALT),
@@ -7819,7 +7826,7 @@ fn shape_since_version(shape: PointerShape) -> u32 {
     }
 }
 
-/// Map ST/RS's abstract [`PointerShape`] onto the `wp_cursor_shape` enum.
+/// Map Hypothesis's abstract [`PointerShape`] onto the `wp_cursor_shape` enum.
 fn pointer_shape_to_wp(shape: PointerShape) -> cursor_shape_device::Shape {
     use cursor_shape_device::Shape;
     match shape {
@@ -7901,7 +7908,7 @@ impl Dispatch<activation_token::XdgActivationTokenV1, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        // ST/RS mints exactly one kind of token - the urgency one from
+        // Hypothesis mints exactly one kind of token - the urgency one from
         // `set_urgent` - so `done` always means: activate ourselves with it,
         // then drop the one-shot object.
         //
@@ -7912,7 +7919,7 @@ impl Dispatch<activation_token::XdgActivationTokenV1, ()> for State {
         // would tell itself apart through this impl's user-data (`()` today)
         // rather than a list. And `wayl_win_destroy` destroys any token still in
         // flight, which matters because one foot process can hold several
-        // windows; ST/RS is one window per process, so the connection closing at
+        // windows; Hypothesis is one window per process, so the connection closing at
         // exit covers it.
         if let activation_token::Event::Done { token } = event {
             state.urgency_token_pending = false;

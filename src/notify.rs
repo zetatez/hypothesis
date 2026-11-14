@@ -2,7 +2,7 @@
 //! pieces around it that need nothing from the window.
 //!
 //! foot spawns a `notify-send`-style helper per notification and reads its
-//! stdout for the daemon id and any triggered action (`notify.c`). ST/RS does
+//! stdout for the daemon id and any triggered action (`notify.c`). Hypothesis does
 //! the same, and this module holds the half of that with no `State` in it: the
 //! helper record and its stdout protocol parser, the icon-cache record and the
 //! temp file behind it, and the show path's two decisions about a notification
@@ -212,7 +212,7 @@ impl TempIconFile {
         let pid = std::process::id();
         for _ in 0..64 {
             let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-            let path = PathBuf::from(format!("/tmp/st-rs-notification-icon-{pid}-{seq}"));
+            let path = PathBuf::from(format!("/tmp/hypothesis-notification-icon-{pid}-{seq}"));
             // 0600: keep the image private, as foot's `mkostemp` does; the
             // default 0666-before-umask (commonly 0644) leaks the icon to other
             // users.
@@ -270,7 +270,7 @@ pub fn notification_should_show(when: NotifyWhen, focused: bool, visible: bool) 
         // suppresses while focused regardless of `o=`, so `always` raises a
         // notification only when unfocused -- the same as `unfocused`.
         NotifyWhen::Always | NotifyWhen::Unfocused => !focused,
-        // ST/RS honours `o=invisible` literally via surface visibility; foot's
+        // Hypothesis honours `o=invisible` literally via surface visibility; foot's
         // gate is focus-only, so this is more precise than foot.
         NotifyWhen::Invisible => !visible,
     }

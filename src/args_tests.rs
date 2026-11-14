@@ -38,6 +38,26 @@ fn font_spec_family_and_size() {
 }
 
 #[test]
+fn font_spec_size_resolves_at_dpi() {
+    // A point size follows the display DPI, an explicit pixel size never does -
+    // exactly how Xft resolves `:size=` against `Xft.dpi` while `:pixelsize=` is
+    // already device pixels. `size_px()` keeps the 96 dpi base.
+    let s = pf("Mono:size=14, Fallback:size=10, /usr/share/fonts/x.ttf:pixelsize=20");
+    let at = s.at_dpi(148.0);
+    assert_eq!(at.size_px(), Some(14.0 * 148.0 / 72.0));
+    assert_eq!(at.fonts[1].size_px, Some(10.0 * 148.0 / 72.0));
+    assert_eq!(at.fonts[2].size_px, Some(20.0));
+    // The base spec is untouched, so the Wayland backend still sees 96 dpi.
+    assert_eq!(s.size_px(), Some(px(14.0)));
+    assert_eq!(s.fonts[0].size_pt, Some(14.0));
+    // An unsized entry takes the default 24 device pixels, independent of the
+    // display DPI (st's `pixelsize=24`), rather than a point size converted
+    // there.
+    assert_eq!(pf("Mono").at_dpi(148.0).size_px(), Some(24.0));
+    assert_eq!(pf("Mono").at_dpi(96.0).size_px(), Some(24.0));
+}
+
+#[test]
 fn font_spec_rejects_non_finite_size() {
     // `:size=inf` / `:pixelsize=inf` parse to `+inf`, which must not become a size:
     // infinite metrics saturate to `i32::MAX` and overflow the cell box. NaN is
@@ -368,7 +388,7 @@ fn window_state_option() {
 #[test]
 fn size_pixels_and_cells() {
     // Default is a pixel size, and the built-in fallback is foot's own default
-    // (`config.c` `config_load`) - a no-config st-rs opens the size a no-config
+    // (`config.c` `config_load`) - a no-config hypothesis opens the size a no-config
     // foot does. A build that sets `geometry` replaces that fallback, leaving
     // the flag parsing below as what this test checks.
     if crate::defaults::resolve().geometry.is_none() {
@@ -541,7 +561,7 @@ fn font_spec_fallback_list() {
     let s = pf("Mono, Fallback:size=10, /usr/share/fonts/x.ttf");
     assert_eq!(s.family(), Some("Mono"));
     assert_eq!(fallbacks(&s), ["Fallback", "/usr/share/fonts/x.ttf"]);
-    assert_eq!(s.fonts[1].size_px, Some(px(10.0)));
+    assert_eq!(s.fonts[1].size_px_96(), Some(px(10.0)));
 
     // A comma always separates (foot's `strtok`): `\,` does NOT join a family -
     // the backslash is dropped and the comma splits.

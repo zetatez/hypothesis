@@ -83,14 +83,14 @@ fn font_gated_tests_are_not_silently_skipped() {
     // (window_tests.rs) is its only comparison against a full render.
     //
     // They all load the same default spec, so one check covers the lot: set
-    // STRS_REQUIRE_FONT=1 on a machine that is meant to have a font (`make
+    // HYPOTHESIS_REQUIRE_FONT=1 on a machine that is meant to have a font (`make
     // test_all` does) and the silent skip becomes a failure here.
-    if std::env::var_os("STRS_REQUIRE_FONT").is_none() {
-        eprintln!("skip: set STRS_REQUIRE_FONT=1 to require the font-backed tests to run");
+    if std::env::var_os("HYPOTHESIS_REQUIRE_FONT").is_none() {
+        eprintln!("skip: set HYPOTHESIS_REQUIRE_FONT=1 to require the font-backed tests to run");
         return;
     }
     Font::load(&crate::args::FontSpec::default(), 16.0)
-        .expect("STRS_REQUIRE_FONT is set, but no usable font loaded");
+        .expect("HYPOTHESIS_REQUIRE_FONT is set, but no usable font loaded");
 }
 
 #[test]
@@ -109,18 +109,21 @@ fn resolve_family_by_name() {
 
     // Resolving a *real* family needs a known-installed font, which is
     // environment-specific - so it is supplied on the command line via
-    // STRS_TEST_FONT (a --font spec: family name or path) rather than
+    // HYPOTHESIS_TEST_FONT (a --font spec: family name or path) rather than
     // hardcoded. Unset -> skip the positive case. Run e.g.:
-    //   STRS_TEST_FONT='DejaVu Sans Mono' cargo test resolve_family_by_name
-    let Ok(spec) = std::env::var("STRS_TEST_FONT") else {
+    //   HYPOTHESIS_TEST_FONT='DejaVu Sans Mono' cargo test resolve_family_by_name
+    let Ok(spec) = std::env::var("HYPOTHESIS_TEST_FONT") else {
         return;
     };
-    let spec = crate::args::parse_font(&spec).expect("STRS_TEST_FONT should parse");
+    let spec = crate::args::parse_font(&spec).expect("HYPOTHESIS_TEST_FONT should parse");
     let Some(entry) = spec.primary() else {
         return;
     };
     let family = load_family(entry);
-    assert!(family.is_some(), "STRS_TEST_FONT should resolve: {entry:?}");
+    assert!(
+        family.is_some(),
+        "HYPOTHESIS_TEST_FONT should resolve: {entry:?}"
+    );
     // The resolved regular face must rasterize a basic glyph.
     let font = font_from_family(family.unwrap(), [false; 4], 16.0);
     assert!(font.metrics.cell_width > 0 && font.metrics.cell_height > 0);
@@ -364,7 +367,7 @@ fn font_list_tail_heads_the_chain() {
             "the font-list tail must head the chain"
         );
         // Per-entry sizes (foot's fcft req_pt_size/req_px_size): an unsized
-        // entry sits at the 8pt default (offset 0 from an 8pt primary), a sized
+        // entry sits at the default 24px (offset 0 from a 24px primary), a sized
         // one carries its own offset.
         assert_eq!(first.px_offset, 0.0, "unsized fallback -> default size");
         assert_eq!(
@@ -530,8 +533,10 @@ fn failed_style_override_falls_back_to_derived() {
     let Some(face) = load_face_at(&src.path, src.index) else {
         return;
     };
-    let not_a_font =
-        std::env::temp_dir().join(format!("st-rs-test-not-a-font-{}.ttf", std::process::id()));
+    let not_a_font = std::env::temp_dir().join(format!(
+        "hypothesis-test-not-a-font-{}.ttf",
+        std::process::id()
+    ));
     std::fs::write(&not_a_font, b"definitely not a font").expect("temp file");
 
     let regular = FontSpec {
@@ -671,7 +676,7 @@ fn monospace_check_matches_font_spacing() {
 fn cluster_over_a_color_base_keeps_every_subglyph() {
     // foot composites each glyph of a combining cluster on its own - a mono mark
     // tinted by the cell fg, a colour glyph by its own pixels (render.c).
-    // ST/RS used to pre-composite the cluster into ONE bitmap, which over a colour
+    // Hypothesis used to pre-composite the cluster into ONE bitmap, which over a colour
     // base swallowed the mark. `cluster_glyph` returns the sub-glyphs separately
     // so each survives with its own placement and colour flag.
     //
@@ -717,7 +722,7 @@ fn cluster_guesses_script_and_direction_like_harfbuzz() {
     // foot leaves script/direction to HarfBuzz's hb_buffer_guess_segment_properties:
     // the first strong-script code point sets the run script (combining marks are
     // Inherited and joiners/selectors are Common, so they are skipped), and the
-    // direction comes from that script. ST/RS used to hardcode Latin/LTR.
+    // direction comes from that script. Hypothesis used to hardcode Latin/LTR.
 
     // A Latin base + combining acute (Inherited) stays Latin, LTR.
     assert_eq!(guess_script(&['e', '\u{0301}']), Script::Latin);
@@ -831,7 +836,7 @@ fn cluster_demand_steers_on_presentation() {
 fn uncovered_code_point_renders_primary_notdef() {
     // fcft's tail when no font claims a code point: "use the primary font
     // anyway", which renders the primary's glyph 0 - the `.notdef` tofu box.
-    // ST/RS used to return `None` there, leaving the cell bare background.
+    // Hypothesis used to return `None` there, leaving the cell bare background.
     //
     // Built with an empty fallback tail so the chain is the primary alone - a
     // system font that happens to map the probe code point (to a possibly
@@ -1188,7 +1193,7 @@ fn ft_scale_quantization_moves_the_line_a_whole_row() {
         (-2, 2)
     );
 
-    // Scaling by the exact ratio instead - what ST-RS did before this was a port
+    // Scaling by the exact ratio instead - what Hypothesis did before this was a port
     // of FreeType's fixed point - truncates a row lower. The two disagree only
     // where the exact centre is a whole number, so a font that happens to land
     // off the grid would pass either way.
@@ -1247,7 +1252,7 @@ fn strikeout_recentre_matches_foot_across_the_domain() {
                 );
             }
             // foot takes `font->strikeout.position` bare when the option is unset.
-            // ST-RS drops that branch, so the identity has to hold exactly.
+            // Hypothesis drops that branch, so the identity has to hold exactly.
             assert_eq!(
                 strikeout_recentre(position, font_thickness, font_thickness),
                 position,
@@ -1426,7 +1431,7 @@ fn set_pixel_size_fractional_yields_integer_cell_metrics() {
     // height. foot's `term_font_baseline` centres the glyph box in a configured
     // `line-height` with no clamp, so a line height shorter than the font puts
     // the baseline past the cell bottom and crops the glyphs - by design, and
-    // ST-RS matches it.
+    // Hypothesis matches it.
     if crate::defaults::resolve().line_height.is_none() {
         assert!(
             got.baseline >= 0 && got.baseline <= got.cell_height,

@@ -158,7 +158,7 @@ impl Pty {
         let mut master_raw: RawFd = -1;
         let mut slave_raw: RawFd = -1;
         // foot opens the slave with a placeholder 24x80 / no-pixels winsize and
-        // overwrites it via `tiocswinsz` once the window configures; ST/RS already
+        // overwrites it via `tiocswinsz` once the window configures; Hypothesis already
         // knows the real grid and cell size here, so seed both up front (the child
         // gets correct pixels even if the first configure keeps the grid unchanged).
         let winsize = make_winsize(rows, cols, cell_w, cell_h);
@@ -429,27 +429,27 @@ fn passwd_shell() -> Option<String> {
 
 /// Set up the child's environment, porting foot's `slave.c`.
 ///
-/// - `TERM=<term>`, foot's `conf->term` (default `st-rs`, overridable with
+/// - `TERM=<term>`, foot's `conf->term` (default `hypothesis`, overridable with
 ///   `-t`/`--term`). At the default value the matching terminfo
-///   (`terminfo/st-rs.info`, installed by `make install`) is what tmux and other
-///   apps read for ST/RS's capabilities; the entry must be installed
-///   (`make install`, or `tic -x terminfo/st-rs.info`) and there is no fallback.
+///   (`terminfo/hypothesis.info`, installed by `make install`) is what tmux and other
+///   apps read for Hypothesis's capabilities; the entry must be installed
+///   (`make install`, or `tic -x terminfo/hypothesis.info`) and there is no fallback.
 ///   A `-t` override (e.g. `xterm-256color`) is for hosts lacking that entry.
 /// - `TERMINFO`, only when a directory was baked in at build time (foot's
 ///   `FOOT_TERMINFO_PATH`, from its `custom-terminfo-install-location`). It pins
-///   the terminfo search dir so `TERM=st-rs` resolves under a non-standard
+///   the terminfo search dir so `TERM=hypothesis` resolves under a non-standard
 ///   `PREFIX` ncurses would not search; unset by default (a plain `cargo build`),
 ///   exactly as foot leaves it undefined unless a packager opts in.
 /// - `COLORTERM=truecolor`: many apps gate 24-bit colour on `$COLORTERM` rather
 ///   than terminfo, so this must be set for them to emit truecolor.
 /// - `PWD`: the working directory. foot sets `PWD=cwd` after `chdir`-ing the
-///   child there; ST/RS uses the same directory for the child cwd and `PWD`. The
+///   child there; Hypothesis uses the same directory for the child cwd and `PWD`. The
 ///   base is `working_directory` (foot's `-D`) when given, else the process cwd;
 ///   the `$PWD` reconciliation below applies to whichever it is.
 /// - `SHELL`: the spawned `program`, but only when it is a login shell listed in
 ///   `/etc/shells` (foot's `is_valid_shell` gate) - so `-- some-command` does not
 ///   masquerade as the user's shell.
-/// - Unset other terminals' identifying variables, so that launching ST/RS from
+/// - Unset other terminals' identifying variables, so that launching Hypothesis from
 ///   within another terminal does not leak that terminal's identity to the child
 ///   (which would make apps misdetect the terminal).
 fn set_child_env(
@@ -462,7 +462,7 @@ fn set_child_env(
     cmd.env("COLORTERM", "truecolor");
     // Pin TERMINFO when a custom install location was baked in at build time
     // (foot's `#if defined(FOOT_TERMINFO_PATH)`); unset otherwise, so the child
-    // uses ncurses' standard search - foot's default and ST/RS's prior behaviour.
+    // uses ncurses' standard search - foot's default and Hypothesis's prior behaviour.
     if let Some(path) = terminfo_path() {
         cmd.env("TERMINFO", path);
     }
@@ -534,11 +534,11 @@ fn set_child_env(
 
 /// The terminfo directory to pin `TERMINFO` to, or `None` to leave it unset.
 /// Mirrors foot's build-time `FOOT_TERMINFO_PATH`: read at compile time from
-/// `ST_RS_TERMINFO_PATH` (set by `make install PIN_TERMINFO=1` to the install
+/// `HYPOTHESIS_TERMINFO_PATH` (set by `make install PIN_TERMINFO=1` to the install
 /// `TERMINFODIR`), `None` in a plain `cargo build` so the default behaviour is
 /// unchanged. See [`resolve_terminfo_path`] for the empty-is-unset rule.
 fn terminfo_path() -> Option<&'static str> {
-    resolve_terminfo_path(option_env!("ST_RS_TERMINFO_PATH"))
+    resolve_terminfo_path(option_env!("HYPOTHESIS_TERMINFO_PATH"))
 }
 
 /// Apply foot's `#if defined(FOOT_TERMINFO_PATH)` semantics to a baked-in value:

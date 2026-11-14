@@ -241,7 +241,7 @@ fn placement_without_an_image_is_refused() {
     let mut term = term();
     apc(&mut term, b"Ga=p,i=99,p=1");
     assert!(term.gfx.placements.is_empty());
-    assert_eq!(term.reply, b"\x1b_Gi=99,p=1;ENOIMG\x1b\\");
+    assert_eq!(term.reply, b"\x1b_Gi=99,p=1;ENOENT\x1b\\");
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn delete_by_id_removes_the_image_and_its_placements() {
     let mut term = term();
     let payload = raw_upload_with(2, 10, 6, [0, 0, 255, 255], 'T');
     apc(&mut term, &payload);
-    apc(&mut term, b"Ga=d,i=2");
+    apc(&mut term, b"Ga=d,d=I,i=2");
     assert!(term.gfx.placements.is_empty());
     assert!(term.gfx.images.is_empty());
 }
@@ -468,7 +468,7 @@ fn transfer_file_refuses_non_regular_files() {
         payload.extend_from_slice(&base64::encode(path.as_bytes()));
         term.reply.clear();
         apc(&mut term, &payload);
-        assert_eq!(term.reply, b"\x1b_Gi=4;ENOFILE\x1b\\", "path {path}");
+        assert_eq!(term.reply, b"\x1b_Gi=4;EBADF\x1b\\", "path {path}");
         assert!(term.gfx.images.is_empty());
     }
 }
@@ -481,7 +481,7 @@ fn short_pixel_buffer_is_refused_not_indexed_out_of_bounds() {
     // invariant is enforced where the image enters the cache.
     let mut gfx = Gfx::default();
     assert!(
-        !gfx.store_image(1, vec![0u8; 4], 2, 2),
+        !gfx.store_image(1, None, vec![0u8; 4], 2, 2),
         "4 bytes cannot fill a 2x2 RGBA image"
     );
     assert!(gfx.images.is_empty());
@@ -508,4 +508,176 @@ fn scaled_cache_budget_skips_oversized_resample() {
         "over-budget resample is not built"
     );
     assert_eq!(frame, vec![0u8; 40 * 12 * 4]);
+}
+
+// --- protocol compliance regressions ------------------------------------
+
+#[test]
+fn chunked_upload_reply_uses_the_first_chunks_id_and_quiet() {
+    // Only the first chunk carries the id; a reply built from the bare final
+    // chunk would lose it (and any `q` from the first chunk).
+    let mut term = term();
+    let pixels: Vec<u8> = std::iter::repeat_n([1u8, 2, 3, 4], 4).flatten().collect();
+    let encoded = base64::encode(&pixels);
+    let (first, rest) = encoded.split_at(8);
+    let mut p1 = b"Gf=32,s=2,v=2,i=7,a=t,m=1;".to_vec();
+    p1.extend_from_slice(first);
+    apc(&mut term, &p1);
+    let mut p2 = b"Gm=1;".to_vec();
+    p2.extend_from_slice(&rest[..4]);
+    apc(&mut term, &p2);
+    let mut p3 = b"G;".to_vec();
+    p3.extend_from_slice(&rest[4..]);
+    apc(&mut term, &p3);
+    assert_eq!(term.reply, b"\x1b_Gi=7;OK\x1b\\");
+}
+
+#[test]
+fn retransmitting_an_id_drops_its_placements() {
+    // The protocol says the new data replaces the image but is not displayed
+    // until a placement is created, so the old placement must disappear.
+    let mut term = term();
+    apc(&mut term, &raw_upload_with(2, 10, 6, [0, 0, 255, 255], 'T'));
+    assert_eq!(term.gfx.placements.len(), 1);
+    apc(&mut term, &raw_upload_with(2, 10, 6, [255, 0, 0, 255], 't'));
+    assert_eq!(term.gfx.images.len(), 1, "the image was replaced");
+    assert!(
+        term.gfx.placements.is_empty(),
+        "the replacement is not displayed until placed again"
+    );
+}
+
+#[test]
+fn placement_id_zero_adds_another_placement() {
+    // `p=0` is not an identity: putting the same image twice must leave two
+    // placements, as kitty's protocol explicitly states.
+    let mut term = term();
+    apc(&mut term, &raw_upload_with(3, 10, 6, [1, 2, 3, 255], 't'));
+    apc(&mut term, b"Ga=p,i=3");
+    term.cursor_to(0, 2);
+    apc(&mut term, b"Ga=p,i=3");
+    assert_eq!(term.gfx.placements.len(), 2);
+    // A non-zero placement id still replaces the old geometry.
+    apc(&mut term, b"Ga=p,i=3,p=4");
+    apc(&mut term, b"Ga=p,i=3,p=4");
+    assert_eq!(term.gfx.placements.len(), 3);
+}
+
+#[test]
+fn paletted_png_expands_to_rgb_before_conversion() {
+    // `normalize_to_color8` changes an indexed PNG's output colour type to RGB;
+    // using the header's one-sample type here turned every pixel into gray.
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, 2, 1);
+        encoder.set_color(png::ColorType::Indexed);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_palette(vec![255, 0, 0, 0, 255, 0]);
+        let mut writer = encoder.write_header().expect("png header");
+        writer.write_image_data(&[0, 1]).expect("png data");
+    }
+    let mut term = term();
+    let mut payload = b"Gf=100,i=11,a=t;".to_vec();
+    payload.extend_from_slice(&base64::encode(&out));
+    apc(&mut term, &payload);
+    let image = &term.gfx.images[0];
+    assert_eq!(&image.pixels[..], &[255, 0, 0, 255, 0, 255, 0, 255]);
+}
+
+#[test]
+fn delete_by_id_reaches_placements_on_the_other_screen() {
+    let mut term = term();
+    apc(&mut term, &raw_upload_with(2, 10, 6, [0, 0, 255, 255], 'T'));
+    term.feed(b"\x1b[?1049h");
+    apc(&mut term, &raw_upload_with(2, 10, 6, [0, 0, 255, 255], 'T'));
+    assert_eq!(term.gfx.placements.len(), 1, "alt placement replaced none");
+    term.cursor_to(0, 1);
+    apc(&mut term, &raw_upload_with(5, 10, 6, [1, 2, 3, 255], 'T'));
+    assert_eq!(term.gfx.placements.len(), 2);
+    apc(&mut term, b"Ga=d,d=i,i=2");
+    assert_eq!(term.gfx.placements.len(), 1, "normal screen lost its too");
+    assert_eq!(term.gfx.placements[0].image_id, 5);
+    assert_eq!(term.gfx.images.len(), 2, "lowercase keeps image data");
+}
+
+#[test]
+fn delete_without_an_id_sends_no_unsolicited_reply() {
+    let mut term = term();
+    apc(&mut term, &raw_upload_with(2, 10, 6, [0, 0, 255, 255], 'T'));
+    term.reply.clear();
+    apc(&mut term, b"Ga=d,d=a");
+    assert!(term.reply.is_empty(), "no i/p to correlate a response with");
+    assert!(term.gfx.placements.is_empty());
+}
+
+#[test]
+fn unsupported_options_answer_enotsup() {
+    let mut term = term();
+    for (payload, id) in [
+        (&b"Ga=q,i=31,o=z"[..], 31),
+        (b"Ga=q,i=31,t=s", 31),
+        (b"Ga=q,i=31,f=8", 31),
+        (b"Ga=q,i=31,U=1", 31),
+        (b"Ga=T,f=32,s=1,v=1,i=1,o=z;AAAA", 1),
+        (b"Ga=T,f=32,s=1,v=1,i=1,U=1;AAAA", 1),
+        (b"Ga=t,f=24,s=1,v=1,i=7,t=s;AAAA", 7),
+    ] {
+        term.reply.clear();
+        apc(&mut term, payload);
+        assert_eq!(
+            term.reply,
+            format!("\x1b_Gi={id};ENOTSUP\x1b\\").as_bytes(),
+            "payload {:?}",
+            String::from_utf8_lossy(payload)
+        );
+    }
+    assert!(term.gfx.images.is_empty());
+}
+
+#[test]
+fn image_numbers_resolve_to_the_newest_image() {
+    let mut term = term();
+    // `I` creates a fresh image even when the number repeats, and the reply
+    // carries both the generated id and the number back.
+    apc(&mut term, &raw_upload_numbered(21, 31, [9, 8, 7, 255]));
+    let first = term.gfx.images[0].id;
+    assert_eq!(
+        term.reply,
+        format!("\x1b_Gi={first},I=21;OK\x1b\\").as_bytes()
+    );
+    apc(&mut term, &raw_upload_numbered(21, 32, [1, 2, 3, 255]));
+    let second = term.gfx.images[1].id;
+    assert_ne!(first, second);
+    // A placement by number picks the newest one.
+    apc(&mut term, b"Ga=p,I=21");
+    assert_eq!(term.gfx.placements.len(), 1);
+    assert_eq!(term.gfx.placements[0].image_id, second);
+}
+
+/// A transmit-only `f=32` upload that names an image number (`I`) instead of id.
+fn raw_upload_numbered(number: u32, w: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let mut payload = format!("Gf=32,s={w},v=1,I={number},a=t;").into_bytes();
+    let pixels: Vec<u8> = std::iter::repeat_n(rgba, w as usize).flatten().collect();
+    payload.extend_from_slice(&base64::encode(&pixels));
+    payload
+}
+
+#[test]
+fn both_i_and_i_number_are_rejected() {
+    let mut term = term();
+    apc(&mut term, b"Ga=t,f=32,s=1,v=1,i=1,I=2;AAAA");
+    assert_eq!(term.reply, b"\x1b_Gi=1,I=2;EINVAL\x1b\\");
+    assert!(term.gfx.images.is_empty());
+}
+
+#[test]
+fn cursor_advance_uses_the_requested_cell_rectangle() {
+    let mut term = term();
+    term.cursor_to(1, 1);
+    // c=2 with an X offset of 5px at a 10px cell paints into a third cell, but
+    // the protocol advances the cursor by the requested two columns.
+    let mut payload = b"Ga=T,f=32,s=10,v=6,i=4,c=2,r=1,X=5;".to_vec();
+    payload.extend_from_slice(&base64::encode(&[1u8, 2, 3, 255].repeat(60)));
+    apc(&mut term, &payload);
+    assert_eq!(term.grid.cursor.point, Coord { col: 3, row: 2 });
 }

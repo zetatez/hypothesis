@@ -1,6 +1,6 @@
 //! Build script: wire up an optional compile-time config override.
 //!
-//! ST/RS's defaults live in the source (`Args::default`, `Palette::default`).
+//! Hypothesis's defaults live in the source (`Args::default`, `Palette::default`).
 //! The one configurability exception is an optional *Rust source* file,
 //! `config/user.rs`, that overrides them at build time - `include!`d, *not*
 //! parsed, so the compiler type-checks every value (no parser, no dependency).
@@ -20,7 +20,7 @@ use std::fs;
 use std::path::Path;
 
 const USER_PATH: &str = "config/user.rs";
-const TERMINFO_PATH: &str = "terminfo/st-rs.info";
+const TERMINFO_PATH: &str = "terminfo/hypothesis.info";
 
 fn main() {
     let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
@@ -32,13 +32,13 @@ fn main() {
     // `src/pty.rs` reads this with `option_env!` to pin `$TERMINFO` in spawned
     // shells (foot's `FOOT_TERMINFO_PATH`). Declare the dependency so changing it
     // rebuilds, rather than relying on implicit `option_env!` tracking.
-    println!("cargo::rerun-if-env-changed=ST_RS_TERMINFO_PATH");
+    println!("cargo::rerun-if-env-changed=HYPOTHESIS_TERMINFO_PATH");
 }
 
 /// Link libutf8proc, the C library foot uses for UAX #29 grapheme cluster
 /// boundary detection (`utf8proc_grapheme_break_stateful`, called from
 /// `terminal::process_and_print_non_ascii`). foot links it unconditionally and
-/// ST/RS does the same. Declaring the link here, rather than via a `#[link]`
+/// Hypothesis does the same. Declaring the link here, rather than via a `#[link]`
 /// attribute buried in the terminal module, keeps the lone native dependency
 /// discoverable next to the other build wiring.
 fn link_utf8proc() {
@@ -120,16 +120,16 @@ fn generate_defaults_glue(manifest: &str) {
     fs::write(&out, glue).expect("write generated defaults_glue.rs");
 }
 
-/// Generate the XTGETTCAP capability table from `terminfo/st-rs.info`.
+/// Generate the XTGETTCAP capability table from `terminfo/hypothesis.info`.
 ///
-/// `terminfo/st-rs.info` is the single source of truth for ST/RS's advertised
+/// `terminfo/hypothesis.info` is the single source of truth for Hypothesis's advertised
 /// capabilities (see its header). This parses every capability listed in it and
 /// emits `$OUT_DIR/terminfo_caps.rs` - a single `match name { ... }` expression
 /// that `src/terminal/dcs.rs::lookup_capability` `include!`s. Deriving the table
 /// from the terminfo keeps the two in sync (a hand-maintained subset once
 /// dropped `RGB`/`Tc` and broke truecolor under tmux).
 fn generate_terminfo_caps(manifest: &str) {
-    // Read ST/RS's own committed terminfo. No external tools at build time.
+    // Read Hypothesis's own committed terminfo. No external tools at build time.
     println!("cargo::rerun-if-changed={TERMINFO_PATH}");
     let path = Path::new(manifest).join(TERMINFO_PATH);
     let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {TERMINFO_PATH}: {e}"));

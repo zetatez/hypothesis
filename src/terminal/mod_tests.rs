@@ -57,7 +57,7 @@ fn decawm_toggle_clears_deferred_wrap() {
 fn soft_reset_keeps_origin_and_sync_like_foot() {
     // DECSTR (CSI ! p) does NOT reset origin mode (DECOM) or synchronized output
     // (2026): foot resets origin only on a hard reset (terminal.c) and never
-    // resets app-sync at all. ST/RS follows foot here (over DEC STD 070 / VTE,
+    // resets app-sync at all. Hypothesis follows foot here (over DEC STD 070 / VTE,
     // which would reset both on DECSTR); see soft_reset's doc comment.
     let mut term = Terminal::new(24, 80);
     term.feed(b"\x1b[?6h"); // DECSET origin mode (relative)
@@ -78,7 +78,7 @@ fn soft_reset_keeps_origin_and_sync_like_foot() {
 fn soft_reset_clears_modify_other_keys_2_like_foot() {
     // foot clears modify_other_keys_2 in the COMMON term_reset path
     // (terminal.c, before its `if (!hard) return`), so DECSTR drops
-    // XTMODKEYS level 2 on a soft reset too. ST/RS matches this in soft_reset.
+    // XTMODKEYS level 2 on a soft reset too. Hypothesis matches this in soft_reset.
     let mut term = Terminal::new(24, 80);
     term.feed(b"\x1b[>4;2m"); // XTMODKEYS: modifyOtherKeys level 2
     assert!(term.modify_other_keys_2);
@@ -93,7 +93,7 @@ fn soft_reset_clears_modify_other_keys_2_like_foot() {
 fn soft_reset_clears_osc22_cursor_like_foot() {
     // foot's common term_reset path calls term_set_user_mouse_cursor(term, NULL)
     // (terminal.c), clearing the OSC-22 user cursor on a soft reset too. So
-    // DECSTR drops a program-set pointer shape; ST/RS matches this.
+    // DECSTR drops a program-set pointer shape; Hypothesis matches this.
     let mut term = Terminal::new(24, 80);
     term.feed(b"\x1b]22;pointer\x07");
     assert_eq!(term.pointer_shape, Some(PointerShape::Pointer));
@@ -106,10 +106,10 @@ fn soft_reset_clears_osc22_cursor_like_foot() {
 
 #[test]
 fn overlong_and_invalid_utf8_become_replacement_char() {
-    // ST/RS rejects overlong UTF-8 (RFC 3629 / W3 Encoding Standard, a
+    // Hypothesis rejects overlong UTF-8 (RFC 3629 / W3 Encoding Standard, a
     // security measure) and substitutes U+FFFD, matching VTE
     // (vte 0.81.0-84-gf2f37d86) and diverging from foot (which decodes
-    // overlong forms). ST/RS emits a *single* U+FFFD per rejected sequence,
+    // overlong forms). Hypothesis emits a *single* U+FFFD per rejected sequence,
     // not the W3 one-per-subpart split (port.rst: overlong-utf8). See
     // vt.rs state_utf8_32 / state_utf8_43.
     const FFFD: u32 = 0xfffd;
@@ -833,7 +833,7 @@ fn decaln_scrubs_styled_underline_ranges() {
     );
     // DECALN (ESC # 8) fills the screen with 'E' while the pen is still active.
     // foot gates its underline erase on the live pen (non-trivial here), so it
-    // strands the stale range over the 'E' cells; st-rs derives the fill's
+    // strands the stale range over the 'E' cells; hypothesis derives the fill's
     // underline from use_sgr_attrs (false -> trivial) and scrubs it - a clean
     // alignment screen. port.rst: decaln-styled-underline-keep.
     term.feed(b"\x1b#8");
@@ -858,7 +858,7 @@ fn sgr_underline_styled_only_with_one_subparam() {
 
     // 4:2:7 (>=2 sub-params) is NOT a styled underline: foot only enters the
     // styled branch when sub.idx == 1, so this stays a plain single
-    // underline (cell bit, no range). ST/RS used to read just the first
+    // underline (cell bit, no range). Hypothesis used to read just the first
     // sub-param and wrongly produce a double underline. C1.
     term.feed(b"\x1b[0;4:2:7mB");
     assert!(term.grid.row(0).cells[1].attrs.underline());
@@ -902,7 +902,7 @@ fn osc8_hyperlink_marks_printed_cells() {
 #[test]
 fn osc8_underline_print_and_fill_match_foot() {
     // foot sets the cell `url` (underline) bit for OSC-8 links only under
-    // `url.osc8-underline=always`, in both `term_print` and `term_fill`. ST/RS
+    // `url.osc8-underline=always`, in both `term_print` and `term_fill`. Hypothesis
     // gates both on `osc8_underline`; the URI is stored on print (clickable) and
     // erased on fill (foot's "print then erase"), regardless of the bit.
 
@@ -1410,7 +1410,7 @@ fn osc176_app_id_validate_revert_and_cap() {
 #[test]
 fn osc_555_requests_screen_flash() {
     // foot-private OSC 555: an explicit "flash the screen". foot's osc_flash calls
-    // term_flash(50) unconditionally; ST/RS records the 50 ms request in
+    // term_flash(50) unconditionally; Hypothesis records the 50 ms request in
     // flash_pending for the window layer (ungated by the visual-bell config or
     // DEC mode 1042, unlike the BEL path).
     let mut term = Terminal::new(24, 80);
@@ -1522,7 +1522,7 @@ fn ris_restores_default_title() {
 fn repeated_begin_sync_resignals_rearm() {
     // foot re-arms the 1s safety timer on every begin-sync
     // (term_enable_app_sync_updates), not just the off->on edge, so a repeated
-    // CSI ?2026h extends the timeout. ST/RS signals each begin via
+    // CSI ?2026h extends the timeout. Hypothesis signals each begin via
     // sync_begin_pending for the event loop to re-arm.
     let mut term = Terminal::new(24, 80);
     term.feed(b"\x1b[?2026h"); // begin sync
@@ -1574,7 +1574,7 @@ fn each_bel_queues_a_bell() {
 #[test]
 fn bel_gated_by_mode_1042() {
     // foot's term_bell early-returns when bell_action_enabled (mode 1042) is off
-    // (terminal.c), firing no bell action. ST/RS gates the visual-bell flash
+    // (terminal.c), firing no bell action. Hypothesis gates the visual-bell flash
     // the same way.
     let mut term = Terminal::new(24, 80);
     term.feed(b"\x1b[?1042l"); // disable the bell action (mode 1042 off)
@@ -1655,8 +1655,8 @@ fn single_shift_not_promoted_by_intervening_escape() {
     // foot's term_update_ascii_printer (run by SGR / IRM / OSC-8 / sixel) clobbers
     // the pending single-shift printer while charsets.selected stays on G2, so an
     // escape between SS2 and its glyph turns the single shift into a LOCKING shift.
-    // ST/RS reverts after exactly one printed glyph regardless of an intervening
-    // escape (port.rst: single-shift-one-glyph - ST/RS is more correct than foot).
+    // Hypothesis reverts after exactly one printed glyph regardless of an intervening
+    // escape (port.rst: single-shift-one-glyph - Hypothesis is more correct than foot).
     let mut term = Terminal::new(4, 20);
     term.feed(b"\x1b*0"); // G2 = VT100 graphics
     term.feed(b"\x1bN"); // SS2: shift the next glyph to G2
@@ -1675,7 +1675,7 @@ fn rep_keeps_single_shift_pending() {
     // foot's REP (CSI b) repeats `last_printed` via `term_print` directly, NOT via
     // the ASCII printer, so it does NOT consume a pending single shift: it draws
     // the repeated glyph through the shift AND leaves the shift pending for the
-    // next glyph. ST/RS used to revert the shift inside term_print, so REP wrongly
+    // next glyph. Hypothesis used to revert the shift inside term_print, so REP wrongly
     // consumed it.
     let mut term = Terminal::new(4, 20);
     term.feed(b"\x1b*0"); // G2 = VT100 graphics
@@ -1763,7 +1763,7 @@ fn rep_clamps_count_to_grid() {
 fn single_shift_survives_non_ascii_glyph() {
     // foot reverts a single shift only on the ASCII printer path; a non-ASCII
     // glyph (the UTF-8 print path) leaves the shift pending so it applies to the
-    // next ASCII glyph instead. ST/RS used to revert on any printed glyph.
+    // next ASCII glyph instead. Hypothesis used to revert on any printed glyph.
     let mut term = Terminal::new(4, 20);
     term.feed(b"\x1b*0"); // G2 = VT100 graphics
     term.feed(b"\x1bN"); // SS2: single-shift G2 for the next ASCII glyph
@@ -1863,7 +1863,7 @@ fn render_pass_leaves_the_pad_of_a_wrapped_wide_glyph_unhighlighted() {
 #[test]
 fn scroll_up_shifts_selection_within_region() {
     // foot shifts a selection that lies entirely within the scrolling region with
-    // the scroll, cancelling only when part scrolls out. ST/RS used to clear
+    // the scroll, cancelling only when part scrolls out. Hypothesis used to clear
     // unconditionally. The selected bits ride the content up; the coords follow.
     let mut term = Terminal::new(6, 8);
     term.feed(b"r0\r\nr1\r\nr2\r\nr3\r\nr4\r\nr5");
@@ -1952,7 +1952,7 @@ fn altscreen_noop_switch_keeps_selection() {
     // foot guards every alt-screen side effect inside the actual-transition
     // branches (csi.c case 47/1047/1049: `if (enable && grid != &alt)` /
     // `else if (!enable && grid == &alt)`). A redundant DECSET/DECRST that does
-    // not change screens must NOT clear an active selection - ST/RS used to
+    // not change screens must NOT clear an active selection - Hypothesis used to
     // clear it (and force a wasted repaint) on every call.
     let mut term = Terminal::new(6, 8);
     term.feed(b"r0\r\nr1\r\nr2");
@@ -2080,7 +2080,7 @@ fn xtsave_aliases_alt_screen_modes() {
 #[test]
 fn resize_preserves_fitting_scroll_region() {
     // foot preserves a custom DECSTBM scroll region that still fits across a
-    // resize (render.c); ST/RS used to reset it to full every time.
+    // resize (render.c); Hypothesis used to reset it to full every time.
     let mut term = Terminal::new(10, 20);
     term.feed(b"\x1b[3;7r"); // DECSTBM rows 3-7 (1-based) => [2, 7)
     assert_eq!((term.scroll_region.start, term.scroll_region.end), (2, 7));
@@ -2122,7 +2122,7 @@ fn resize_full_scroll_region_tracks_new_height() {
 fn resize_resets_linebreak_flag() {
     // foot allocates every row in grid_resize_without_reflow with linebreak=true
     // (grid_row_alloc) and copies only cells/dirty, so a non-reflow resize resets
-    // the wrap flag. ST/RS used to carry the old value across.
+    // the wrap flag. Hypothesis used to carry the old value across.
     let mut term = Terminal::new(4, 8);
     term.feed(b"0123456789"); // 10 chars in 8 cols -> row 0 wraps
     assert!(
@@ -2250,7 +2250,7 @@ fn mouse_sgr_report() {
 #[test]
 fn mouse_disable_only_resets_the_active_mode() {
     // foot disables a mouse tracking/encoding mode only when it is the active one
-    // (csi.c); a disable of a *different* mode is a no-op. ST/RS used to
+    // (csi.c); a disable of a *different* mode is a no-op. Hypothesis used to
     // turn off all tracking / revert encoding unconditionally.
     let mut term = Terminal::new(24, 80);
     term.feed(b"\x1b[?1000h\x1b[?1006h"); // click tracking + SGR encoding
@@ -2460,7 +2460,7 @@ fn soft_reset_on_alt_preserves_normal_cursor() {
 #[test]
 fn consecutive_scrolls_coalesce() {
     // foot's term_damage_scroll coalesces consecutive same-direction, same-region
-    // scrolls into a single move with the summed line count. ST/RS pushed a
+    // scrolls into a single move with the summed line count. Hypothesis pushed a
     // separate entry per scroll.
     let mut term = Terminal::new(10, 8);
     term.feed(b"\x1b[S"); // SU by 1
@@ -2485,7 +2485,7 @@ fn consecutive_scrolls_coalesce() {
 
 #[test]
 fn resize_drops_scroll_damage() {
-    // foot's `render_resize` frees both grids' `scroll_damage`; ST/RS shares one
+    // foot's `render_resize` frees both grids' `scroll_damage`; Hypothesis shares one
     // list, so a resize must drop it - a scroll recorded against the old geometry
     // would otherwise replay as a pixel-block move sized for that geometry.
     let mut term = Terminal::new(4, 8);
@@ -2505,7 +2505,7 @@ fn resize_drops_scroll_damage() {
 #[test]
 fn alt_screen_switch_clears_scroll_damage() {
     // foot keeps scroll_damage per grid and frees the outgoing grid's pending
-    // scroll moves on a switch (csi.c). ST/RS shares one list, so a
+    // scroll moves on a switch (csi.c). Hypothesis shares one list, so a
     // screen switch must clear it - else a scroll recorded for the old grid would
     // be replayed as a pixel-block move over the new grid.
     let mut term = Terminal::new(4, 8);
@@ -2620,18 +2620,18 @@ fn secondary_device_attributes_reply() {
 #[test]
 fn tertiary_da_and_xtversion_reply() {
     let mut term = Terminal::new(24, 80);
-    // Tertiary DA (CSI = c): DCS ! | <unit id> ST, "STRS" in hex.
+    // Tertiary DA (CSI = c): DCS ! | <unit id> ST, "HYPO" in hex.
     term.feed(b"\x1b[=c");
-    assert_eq!(term.reply, b"\x1bP!|53545253\x1b\\");
+    assert_eq!(term.reply, b"\x1bP!|4859504f\x1b\\");
     // A non-zero parameter is ignored.
     term.reply.clear();
     term.feed(b"\x1b[=1c");
     assert!(term.reply.is_empty());
 
-    // XTVERSION (CSI > q): DCS > | st-rs(version) ST.
+    // XTVERSION (CSI > q): DCS > | hypothesis(version) ST.
     term.reply.clear();
     term.feed(b"\x1b[>q");
-    assert!(term.reply.starts_with(b"\x1bP>|st-rs("));
+    assert!(term.reply.starts_with(b"\x1bP>|hypothesis("));
     assert!(term.reply.ends_with(b")\x1b\\"));
 }
 
@@ -2894,8 +2894,8 @@ fn xtgettcap_replies_for_known_and_unknown() {
     term.feed(b"\x1bP+q5463\x1b\\");
     assert_eq!(term.reply, b"\x1bP1+r5463\x1b\\".to_vec());
 
-    // The table is generated from terminfo/st-rs.info, so it answers every
-    // capability ST/RS implements. Spot check a string cap: "Sync" (53796e63) =
+    // The table is generated from terminfo/hypothesis.info, so it answers every
+    // capability Hypothesis implements. Spot check a string cap: "Sync" (53796e63) =
     // "\E[?2026%?%p1%{1}%-%tl%eh%;"
     // (synchronized output / DECSET 2026). The value is hex-encoded with ESC
     // (0x1b -> "1b") leading.
@@ -2912,16 +2912,22 @@ fn xtgettcap_replies_for_known_and_unknown() {
     assert_eq!(term.reply, expected_sync);
 
     // foot's XTGETTCAP-only pseudo-caps (not in the terminfo table): TN/name =
-    // the terminal name ("st-rs"), and query-os-name = the running OS kernel
-    // (uname, runtime). The value is hex-encoded uppercase, so "st-rs" (with the
-    // '-' = 0x2D) is "73742D7273". (D)
+    // the terminal name ("hypothesis"), and query-os-name = the running OS kernel
+    // (uname, runtime). The value is hex-encoded uppercase, so "hypothesis" is
+    // "6879706F746865736973". (D)
     term.reply.clear();
     term.feed(b"\x1bP+q544e\x1b\\"); // "TN"
-    assert_eq!(term.reply, b"\x1bP1+r544e=73742D7273\x1b\\".to_vec());
+    assert_eq!(
+        term.reply,
+        b"\x1bP1+r544e=6879706F746865736973\x1b\\".to_vec()
+    );
 
     term.reply.clear();
     term.feed(b"\x1bP+q6e616d65\x1b\\"); // "name"
-    assert_eq!(term.reply, b"\x1bP1+r6e616d65=73742D7273\x1b\\".to_vec());
+    assert_eq!(
+        term.reply,
+        b"\x1bP1+r6e616d65=6879706F746865736973\x1b\\".to_vec()
+    );
 
     // "query-os-name" (71756572792d6f732d6e616d65): the value is the runtime
     // uname, so assert a successful value reply (not the P0+r error) with a
@@ -3216,7 +3222,7 @@ fn rectangular_fill_erase_copy_attrs() {
 fn deccra_copies_multi_row_rectangle() {
     // A multi-row DECCRA must copy every row. foot's degenerate-bounds check
     // (`dst_bottom > dst_top`) drops any multi-row destination - a foot bug;
-    // ST/RS uses `dst_top > dst_bottom` per DEC STD 070, matching VTE.
+    // Hypothesis uses `dst_top > dst_bottom` per DEC STD 070, matching VTE.
     let mut term = Terminal::new(6, 10);
     term.feed(b"\x1b[1;1HABC"); // row 0, cols 0..=2
     term.feed(b"\x1b[2;1HDEF"); // row 1
@@ -3297,7 +3303,7 @@ fn osc22_sets_pointer_shape() {
     // while the pointer is grabbed.
     term.feed(b"\x1b]22;default\x07");
     assert_eq!(term.pointer_shape, Some(PointerShape::Default));
-    // Names from foot's cursor_string_to_server_shape table that st-rs used to
+    // Names from foot's cursor_string_to_server_shape table that hypothesis used to
     // mishandle or miss - each its own wp_cursor_shape, not an approximation.
     term.feed(b"\x1b]22;move\x07"); // was folded to Grabbing
     assert_eq!(term.pointer_shape, Some(PointerShape::Move));
@@ -3425,7 +3431,7 @@ fn osc_selection_colors_set_query_reset() {
     term.feed(b"\x1b]17;?\x1b\\");
     assert_eq!(term.reply, b"\x1b]17;rgb:1111/2222/3333\x1b\\");
 
-    // 117/119 reset to ST/RS's reverse-video default (None).
+    // 117/119 reset to Hypothesis's reverse-video default (None).
     term.feed(b"\x1b]117\x07\x1b]119\x07");
     assert_eq!(term.colors.selection_bg, None);
     assert_eq!(term.colors.selection_fg, None);
@@ -3445,7 +3451,7 @@ fn osc_selection_colors_set_query_reset() {
 fn osc_selection_color_change_forces_repaint() {
     let mut term = Terminal::new(4, 20);
     // foot assigns selection_bg/fg on OSC 17/19 but does NO damage, so a visible
-    // selection keeps its old colour until the next redraw. st-rs forces a full
+    // selection keeps its old colour until the next redraw. hypothesis forces a full
     // repaint so the highlight updates at once (port.rst: osc17-19-immediate-repaint).
     term.render.render_full = false;
     term.feed(b"\x1b]17;rgb:11/22/33\x1b\\");
@@ -3458,7 +3464,7 @@ fn osc_selection_color_change_forces_repaint() {
 #[test]
 fn osc_empty_code_sets_title() {
     // foot's osc_dispatch leaves param=0 for an empty code (the OSC begins with
-    // ';'), i.e. OSC 0 = set title. ST/RS used to ignore an unparsable code.
+    // ';'), i.e. OSC 0 = set title. Hypothesis used to ignore an unparsable code.
     let mut term = Terminal::new(24, 80);
     term.feed(b"\x1b];hello\x07");
     assert_eq!(term.title, "hello");
@@ -3481,7 +3487,7 @@ fn osc_leading_plus_code_is_rejected() {
 #[test]
 fn osc4_double_semicolon_repairs() {
     // foot parses OSC 4 with strtok, which collapses consecutive ';', so `4;;1;...`
-    // still pairs (1, spec). ST/RS's split-based parser used to bail on the empty
+    // still pairs (1, spec). Hypothesis's split-based parser used to bail on the empty
     // token.
     let mut term = Terminal::new(24, 80);
     term.feed(b"\x1b]4;;1;rgb:ff/00/00\x07");
@@ -3507,7 +3513,7 @@ fn osc4_bad_index_stops_without_shifting() {
 fn colored_underline_repaints_on_any_palette_change() {
     // foot's term_damage_color underline pass matches on color_src ALONE
     // (terminal.c), with no index check, so any BASE256 palette change
-    // dirties every BASE256-coloured underline. ST/RS previously also required
+    // dirties every BASE256-coloured underline. Hypothesis previously also required
     // the index to match, so an underline coloured index N could miss a repaint.
     let mut term = Terminal::new(2, 8);
     // A single underline coloured with palette index 5 (SGR 58:5:5 -> BASE256).
@@ -3983,7 +3989,7 @@ fn xtpushcolors_push_pop_restores_palette() {
 #[test]
 fn xtpushcolors_clamps_pathological_slot() {
     // A huge Pm must not attempt a giant allocation: foot clamps the slot to 128
-    // (`max_slot`) and pushes there; ST/RS mirrors that clamp-and-proceed.
+    // (`max_slot`) and pushes there; Hypothesis mirrors that clamp-and-proceed.
     let mut term = Terminal::new(24, 80);
     term.feed(b"\x1b[2147483647#P");
     assert_eq!(term.color_stack.len(), 128);
@@ -3994,7 +4000,7 @@ fn xtpushcolors_clamps_pathological_slot() {
 fn ris_resets_tab_stops() {
     // RIS restores the default 8-column tab stops (DEC initial state; xterm and
     // VTE do the same), even after a custom layout. foot's term_reset leaves tab
-    // stops untouched; st-rs resets them (port.rst: ris-tab-reset). The soft reset
+    // stops untouched; hypothesis resets them (port.rst: ris-tab-reset). The soft reset
     // (DECSTR) leaves them, matching foot.
     let mut term = Terminal::new(4, 40);
     term.feed(b"\x1b[3g"); // TBC 3: clear all tab stops
@@ -4133,7 +4139,7 @@ fn decstr_resets_title_and_clears_vt() {
 #[test]
 fn char_width_uses_utf8proc_like_foot() {
     // foot's c32width uses utf8proc_charwidth; the unicode-width crate disagrees on
-    // ~700 code points. Verify st-rs matches foot (utf8proc) for the universal
+    // ~700 code points. Verify hypothesis matches foot (utf8proc) for the universal
     // cases and the headline soft-hyphen case unicode-width gets wrong.
     assert_eq!(char_width('A' as u32), 1);
     assert_eq!(char_width(0x4e00), 2); // CJK ideograph: 2 cells
@@ -4144,7 +4150,7 @@ fn char_width_uses_utf8proc_like_foot() {
 
 #[test]
 fn soft_hyphen_occupies_a_cell_not_dropped() {
-    // U+00AD has utf8proc width 1, so foot prints it; st-rs used to drop it
+    // U+00AD has utf8proc width 1, so foot prints it; hypothesis used to drop it
     // (unicode-width 0 -> the `width <= 0` return in process_and_print_non_ascii).
     let mut term = Terminal::new(4, 20);
     term.feed("a\u{00ad}b".as_bytes());
@@ -4158,7 +4164,7 @@ fn soft_hyphen_occupies_a_cell_not_dropped() {
 fn osc_code_overflows_wrap_like_foot() {
     let mut term = Terminal::new(4, 20);
     // foot accumulates the OSC code into an unsigned int, wrapping mod 2^32, so
-    // 2^32 + 2 dispatches as OSC 2 (set title); st-rs used to drop it.
+    // 2^32 + 2 dispatches as OSC 2 (set title); hypothesis used to drop it.
     term.feed(b"\x1b]4294967298;wrapped\x07");
     assert_eq!(term.title, "wrapped");
 }
@@ -4167,7 +4173,7 @@ fn osc_code_overflows_wrap_like_foot() {
 fn osc66_w_accepts_leading_whitespace() {
     let mut term = Terminal::new(4, 20);
     // foot's strtoul skips leading whitespace in w=, so `w= 2` forces width 2;
-    // st-rs's parse used to reject the space.
+    // hypothesis's parse used to reject the space.
     term.feed(b"\x1b]66;w= 2;X\x1b\\");
     let wc = term.grid.row(0).cells[0].wc;
     assert!(wc >= CELL_COMB_CHARS_LO);
@@ -4215,7 +4221,7 @@ fn osc66_forced_fold_dedups_composed_entry() {
     // foot looks up a combining fold with forced_width=0 but inserts the cluster's
     // inherited (non-zero) forced_width, so re-folding the same mark onto a forced
     // cluster allocates a duplicate composed entry every time (leaking toward the
-    // cap). st-rs keys lookup and insert on the same forced width, so it dedups
+    // cap). hypothesis keys lookup and insert on the same forced width, so it dedups
     // (port.rst: composed-fold-forced-dedup).
     term.feed(b"\x1b]66;w=3;A\x1b\\");
     term.feed("\u{0301}".as_bytes()); // fold combining acute onto the forced 'A'
@@ -4348,7 +4354,7 @@ fn osc176_sets_and_resets_app_id() {
 #[test]
 fn mode_2031_theme_query() {
     let mut term = Terminal::new(4, 20);
-    // CSI ? 996 n -> ST/RS is single-theme (dark), so always CSI ? 997 ; 1 n.
+    // CSI ? 996 n -> Hypothesis is single-theme (dark), so always CSI ? 997 ; 1 n.
     term.feed(b"\x1b[?996n");
     assert_eq!(term.reply, b"\x1b[?997;1n");
 
@@ -4438,7 +4444,7 @@ fn xtgettcap_bad_hex_is_silent() {
 #[test]
 fn cluster_width_uses_utf8proc_not_unicode_width() {
     // foot's GRAPHEME_WIDTH_DOUBLE accumulates the cluster width with c32width
-    // (utf8proc): `min(grapheme_width + c32width(mark), 2)`. ST/RS uses char_width
+    // (utf8proc): `min(grapheme_width + c32width(mark), 2)`. Hypothesis uses char_width
     // (utf8proc) for both terms too, NOT the unicode-width crate, which disagrees
     // with utf8proc on a set of code points. U+302E HANGUL SINGLE DOT TONE MARK is
     // width 2 in utf8proc but 0 in unicode-width, so folding a combining acute

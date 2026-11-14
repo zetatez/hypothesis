@@ -1,10 +1,10 @@
 //! Headless-compositor lifecycle tests. These spawn an isolated headless sway
 //! (never the live session) and drive the real binary against it.
 //!
-//! They are opt-in: set `STRS_WAYLAND_TESTS=1` to run them, e.g.
+//! They are opt-in: set `HYPOTHESIS_WAYLAND_TESTS=1` to run them, e.g.
 //!
 //! ```sh
-//! STRS_WAYLAND_TESTS=1 cargo test --test wayland_lifecycle_tests
+//! HYPOTHESIS_WAYLAND_TESTS=1 cargo test --test wayland_lifecycle_tests
 //! ```
 //!
 //! Without that variable, or when sway/bash is unavailable, each test skips
@@ -57,8 +57,8 @@ fn wait_until(budget: Duration, cond: impl Fn() -> bool) -> bool {
 /// removal-path recompute updates `CSI 15 t`; without it the stale size persists.
 #[test]
 fn output_removal_recomputes_screen_size() {
-    if std::env::var_os("STRS_WAYLAND_TESTS").is_none() {
-        eprintln!("skip: set STRS_WAYLAND_TESTS=1 to run headless-compositor tests");
+    if std::env::var_os("HYPOTHESIS_WAYLAND_TESTS").is_none() {
+        eprintln!("skip: set HYPOTHESIS_WAYLAND_TESTS=1 to run headless-compositor tests");
         return;
     }
     if !tool_present("sway") || !tool_present("swaymsg") || !tool_present("bash") {
@@ -130,14 +130,14 @@ fn output_removal_recomputes_screen_size() {
          sleep 5",
         q = qout.display(),
     );
-    let Ok(term) = Command::new(env!("CARGO_BIN_EXE_st-rs"))
+    let Ok(term) = Command::new(env!("CARGO_BIN_EXE_hypothesis"))
         .env("WAYLAND_DISPLAY", &display)
         .args(["--", "bash", "-c", &script])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
     else {
-        eprintln!("skip: could not spawn st-rs");
+        eprintln!("skip: could not spawn hypothesis");
         return;
     };
     let _term = Reap(Some(term));

@@ -1,4 +1,4 @@
-// ST/RS compile-time config TEMPLATE. This file is not part of ST/RS's build
+// Hypothesis compile-time config TEMPLATE. This file is not part of Hypothesis's build
 // (only a copy you name `config/user.rs` is); a unit test `include!`s it to keep
 // it valid against the config schema.
 //
@@ -7,12 +7,15 @@
 // type-checks every field (no config parser, no dependency). Rebuild
 // (`cargo build`) to apply. CLI args still override the matching fields
 // (-T title, -a app-id, -g/-W geometry, -f font, --foreground/--background,
-// -D working dir, -t TERM, -L login shell); run `st-rs --help` for the full set.
+// -D working dir, -t TERM, -L login shell); run `hypothesis --help` for the full set.
+// Fonts and the default font size can be changed without a rebuild through the
+// optional runtime file (`~/.config/hypothesis/config` or $HYPOTHESIS_CONFIG);
+// this file still supplies every other default.
 //
-// The values below mirror ST/RS's built-in defaults (defined in `src`), shown
+// The values below mirror Hypothesis's built-in defaults (defined in `src`), shown
 // here as a complete, ready-to-edit reference. In your `config/user.rs` you may
 // keep only the fields you change and end with `..ConfigDefaults::none()`;
-// any `None` field keeps ST/RS's built-in default. (`config()` is a `const fn`,
+// any `None` field keeps Hypothesis's built-in default. (`config()` is a `const fn`,
 // so it's resolved at compile time and the bindings cost nothing at runtime.)
 
 // Terminal-local bindings are structured Rust (no string parser): a `Bind` is a
@@ -53,6 +56,15 @@ const FONT_INCREASE: &[Bind] = &[
         mods: Mods::CTRL,
         key: KEY_KP_Add,
     },
+    // st's zoom key.
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: KEY_Prior,
+    },
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: KEY_k,
+    },
 ];
 const FONT_DECREASE: &[Bind] = &[
     Bind {
@@ -67,6 +79,15 @@ const FONT_DECREASE: &[Bind] = &[
         mods: Mods::CTRL,
         key: KEY_KP_Subtract,
     },
+    // st's zoom key.
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: KEY_Next,
+    },
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: KEY_j,
+    },
 ];
 const FONT_RESET: &[Bind] = &[
     Bind {
@@ -77,6 +98,15 @@ const FONT_RESET: &[Bind] = &[
         mods: Mods::CTRL,
         key: KEY_KP_0,
     },
+    // st's zoom-reset key.
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: KEY_Home,
+    },
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: KEY_o,
+    },
 ];
 
 pub const fn config() -> ConfigDefaults {
@@ -84,7 +114,7 @@ pub const fn config() -> ConfigDefaults {
         // Window title (overridden by -T).
         //
         // Argument: --title
-        title: Some("st-rs"),
+        title: Some("hypothesis"),
         // Initial window size in pixels (overridden by -g / -W).
         //
         // Argument: --geometry
@@ -94,8 +124,12 @@ pub const fn config() -> ConfigDefaults {
         // fonts, tried in order for glyphs the primary lacks (CJK, emoji,
         // symbols) before the system-wide search. Each entry is a --font spec: a
         // family name or a font-file path, with an optional `:size` (default
-        // 8pt; the primary's fixes the cell, every other entry renders at its
-        // own size inside it). `None` keeps the built-in probe order. Examples:
+        // 24px, st's `pixelsize=24`; the primary's fixes the cell, every other
+        // entry renders at its own size inside it). `:size` is points, resolved
+        // at the display DPI on
+        // X11 (the `Xft.dpi` resource, as st does) and at 96 dpi on Wayland;
+        // `:pixelsize` is device pixels and is never rescaled. `None` keeps the
+        // built-in probe order. Examples:
         //   font: Some(&["Topaz NG Code:size=14"]),
         //   font: Some(&["Topaz NG Code:size=14", "Noto Sans CJK JP", "Noto Color Emoji"]),
         //   font: Some(&[":pixelsize=18"]),
@@ -166,12 +200,6 @@ pub const fn config() -> ConfigDefaults {
         // Argument: NONE
         cursor_underline_thickness: None,
 
-        // Font-size zoom step in points (Ctrl+=/-). `None` keeps the built-in
-        // default (0.5).
-        //
-        // Argument: NONE
-        font_size_adjustment: Some(0.5),
-
         // Threads painting the grid's rows. `None` keeps the built-in default,
         // one per online CPU; `Some(0)` paints on the main thread instead.
         //
@@ -200,7 +228,7 @@ pub const fn config() -> ConfigDefaults {
         // Argument: --background
         background: Some(0x00_00_00),
 
-        // Cursor and selection colours. `None` = ST/RS's reverse-video default.
+        // Cursor and selection colours. `None` = Hypothesis's reverse-video default.
         // `cursor` is the block-fill colour (also OSC 12); `cursor_text` is the
         // glyph under it, `None` for reverse.
         //
@@ -337,7 +365,7 @@ pub const fn config() -> ConfigDefaults {
         bell_notify: Some(false),
 
         // Underline OSC-8 hyperlinks. `Some(true)` always underlines them. The
-        // default does not - ST/RS has no URL mode - but links stay clickable via
+        // default does not - Hypothesis has no URL mode - but links stay clickable via
         // the open-url modifier. `None` keeps the built-in default (off).
         //
         // Argument: NONE

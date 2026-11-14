@@ -1,7 +1,7 @@
 //! Cell, attribute and cursor types.
 //!
 //! Ported from foot's `terminal.h` (`struct attributes`, `struct cell`,
-//! `struct cursor`, ...), trimmed to ST/RS's scope. The `selected`/`clean`/
+//! `struct cursor`, ...), trimmed to Hypothesis's scope. The `selected`/`clean`/
 //! `confined`/`url` bookkeeping bits match foot: `selected` is foot's per-cell
 //! selection-highlight bit, maintained by foot's `mark_selected_region`
 //! (`Terminal::selection_modify`/`selection_dirty_cells`) and read by the
@@ -55,7 +55,7 @@ pub enum UnderlineStyle {
 /// resize, so the packing is a cache-locality win, not just memory.
 ///
 /// The field set and 8-byte size match foot's `struct attributes`; the exact
-/// bit positions/order are st-rs's own (behind the accessors below) and are the
+/// bit positions/order are hypothesis's own (behind the accessors below) and are the
 /// inverse of foot's (foot packs flags in the low bits and `fg`/`bg` in the
 /// high 24 bits, with a different word-1 flag order). Our layout:
 /// - `w0`: `fg` in bits 0..24, then `bold dim italic underline strikethrough
@@ -426,7 +426,7 @@ impl PointerShape {
     /// grabbed, including `Some(Default)` for `default`/`left_ptr`/`arrow`), and
     /// `None` means "no user cursor" - the grid I-beam/arrow logic applies.
     ///
-    /// st-rs only renders the `wp_cursor_shape` set, so a non-empty name it does
+    /// hypothesis only renders the `wp_cursor_shape` set, so a non-empty name it does
     /// not recognise resolves to `None` (grid logic) rather than an arbitrary
     /// xcursor theme cursor: it cannot honour names outside that enum. The names
     /// below mirror foot's `cursor_string_to_server_shape` table (CSS name +
@@ -475,7 +475,7 @@ impl PointerShape {
             "dnd-ask" => Self::DndAsk,
             "all-resize" => Self::AllResize,
             // Empty clears the user cursor; an unrecognised name (or a theme-only
-            // xcursor name ST/RS can't load) falls back to grid logic.
+            // xcursor name Hypothesis can't load) falls back to grid logic.
             _ => return None,
         };
         Some(shape)
@@ -519,7 +519,7 @@ pub enum MouseReporting {
 }
 
 /// What kind of selection is in progress. Mirrors a (reduced) subset of foot's
-/// `enum selection_kind` - ST/RS has no scrollback.
+/// `enum selection_kind` - Hypothesis has no scrollback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SelectionKind {
     #[default]

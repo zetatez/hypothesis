@@ -21,7 +21,7 @@ pub struct Palette {
     /// background). Compile-time only - no OSC sets it, unlike `cursor`.
     pub cursor_text: Option<u32>,
     /// Selection highlight colours (OSC 17 = bg, 19 = fg; 117/119 reset).
-    /// `None` keeps ST/RS's default reverse-video highlight; OSC sets an
+    /// `None` keeps Hypothesis's default reverse-video highlight; OSC sets an
     /// explicit colour. foot's `colors.selection_{bg,fg}`.
     pub selection_fg: Option<u32>,
     pub selection_bg: Option<u32>,
@@ -218,7 +218,7 @@ pub const CURSOR_UNDERLINE_THICKNESS_PT: Option<f32> =
     crate::defaults::resolve().cursor_underline_thickness;
 
 /// Beam-cursor width in device pixels: foot's `draw_beam_cursor` takes
-/// `cursor.beam_thickness` through `term_pt_or_px_as_pixels`, and ST/RS sizes the
+/// `cursor.beam_thickness` through `term_pt_or_px_as_pixels`, and Hypothesis sizes the
 /// font by display scale at 96 dpi, so that is `round(pt * scale * 96/72)` (the
 /// 1.5pt default == `round(2 * scale)`). Not clamped to a visible pixel: foot
 /// rounds and hands the result straight to pixman, so a 0 px bar draws nothing
@@ -297,7 +297,7 @@ pub fn glyph_char(cell: &Cell) -> Option<char> {
 /// caller passes `base_colors`, i.e. palette + terminal-wide reverse only), and
 /// `cell_reverse` is `attrs.reverse()`. This matches foot, which captures
 /// `cell_fg`/`cell_bg` before its non-selected `if (reverse) swap`. (Previously
-/// st-rs passed post-reverse colours and swapped again here, cancelling the cell
+/// hypothesis passed post-reverse colours and swapped again here, cancelling the cell
 /// reverse and inverting foot for a reversed selected cell - see M-REN-2.)
 pub fn selection_colors(palette: &Palette, fg: u32, bg: u32, cell_reverse: bool) -> (u32, u32) {
     let (sel_fg, mut sel_bg) = match (palette.selection_fg, palette.selection_bg) {

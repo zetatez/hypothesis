@@ -1,6 +1,6 @@
 //! Configurable terminal-local key/mouse bindings.
 //!
-//! ST/RS's app-level shortcuts (copy, paste, paste-primary, font zoom in/out/
+//! Hypothesis's app-level shortcuts (copy, paste, paste-primary, font zoom in/out/
 //! reset, and the mouse modifiers for block-select / open-URL / mouse-grab
 //! override) default to
 //! foot-modeled bindings but can be overridden at *build time* through
@@ -96,13 +96,16 @@ fn keysym_lower(sym: u32) -> u32 {
     }
 }
 
-// Built-in defaults: these reproduce ST/RS's previously-hardcoded combos exactly.
+// Built-in defaults: these reproduce Hypothesis's previously-hardcoded combos exactly.
 // Modeled on foot's `clipboard-copy`/`clipboard-paste`/`primary-paste`/
 // `font-increase`/`font-decrease`/`font-reset` defaults (config.c add_default_key_bindings),
-// including foot's XF86Copy/XF86Paste media-key binds on copy/paste, plus two
-// ST/RS additions: `primary-paste` also binds Shift+KP_Insert (foot is
-// Shift+Insert only) and `font-decrease` also binds Ctrl+underscore (foot is
-// Ctrl+minus / Ctrl+KP_Subtract only).
+// including foot's XF86Copy/XF86Paste media-key binds on copy/paste, plus
+// Hypothesis additions: `primary-paste` also binds Shift+KP_Insert (foot is
+// Shift+Insert only), `font-decrease` also binds Ctrl+underscore (foot is
+// Ctrl+minus / Ctrl+KP_Subtract only), and the zoom actions additionally carry
+// suckless st's TERMMOD (Ctrl+Shift) shortcuts: Page_Up/K, Page_Down/J and
+// Home/O. Every zoom press moves the font by one device pixel, as st's `zoom`
+// does.
 // A `config/user.rs` field of `None` keeps the matching list.
 // `const` (not `static`) so they're readable from the `const fn` resolver below.
 const DEFAULT_COPY: &[Bind] = &[
@@ -138,6 +141,7 @@ const DEFAULT_PASTE_PRIMARY: &[Bind] = &[
     },
 ];
 const DEFAULT_FONT_INCREASE: &[Bind] = &[
+    // foot's `font-increase` defaults.
     Bind {
         mods: Mods::CTRL,
         key: keysyms::KEY_equal,
@@ -150,8 +154,18 @@ const DEFAULT_FONT_INCREASE: &[Bind] = &[
         mods: Mods::CTRL,
         key: keysyms::KEY_KP_Add,
     },
+    // st's zoom shortcuts (TERMMOD = Ctrl+Shift): Page_Up and K.
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: keysyms::KEY_Prior,
+    },
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: keysyms::KEY_k,
+    },
 ];
 const DEFAULT_FONT_DECREASE: &[Bind] = &[
+    // foot's `font-decrease` defaults.
     Bind {
         mods: Mods::CTRL,
         key: keysyms::KEY_minus,
@@ -164,8 +178,18 @@ const DEFAULT_FONT_DECREASE: &[Bind] = &[
         mods: Mods::CTRL,
         key: keysyms::KEY_KP_Subtract,
     },
+    // st's zoom shortcuts: Page_Down and J.
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: keysyms::KEY_Next,
+    },
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: keysyms::KEY_j,
+    },
 ];
 const DEFAULT_FONT_RESET: &[Bind] = &[
+    // foot's `font-reset` defaults.
     Bind {
         mods: Mods::CTRL,
         key: keysyms::KEY_0,
@@ -173,6 +197,15 @@ const DEFAULT_FONT_RESET: &[Bind] = &[
     Bind {
         mods: Mods::CTRL,
         key: keysyms::KEY_KP_0,
+    },
+    // st's zoom-reset shortcuts: Home and O.
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: keysyms::KEY_Home,
+    },
+    Bind {
+        mods: Mods::CTRL.or(Mods::SHIFT),
+        key: keysyms::KEY_o,
     },
 ];
 
@@ -214,7 +247,7 @@ pub struct Bindings {
     /// foot's mouse handling (Ctrl).
     pub block_select_mod: Mods,
     /// Modifier held to open the OSC-8 hyperlink under the pointer on click. An
-    /// ST/RS addition: foot has no click-to-open-URL modifier and instead opens
+    /// Hypothesis addition: foot has no click-to-open-URL modifier and instead opens
     /// URLs via keyboard URL mode (`show-urls-launch`, default Ctrl+Shift+o;
     /// config.c `add_default_key_bindings`).
     pub open_url_mod: Mods,
@@ -253,7 +286,7 @@ impl Bindings {
     }
 }
 
-/// The single, compile-time-resolved binding set used throughout ST/RS. Because
+/// The single, compile-time-resolved binding set used throughout Hypothesis. Because
 /// it's a `const`, every `BINDINGS.<field>` use site sees the concrete list (its
 /// length and contents known), so `list_matches` over a one-element action
 /// optimizes to a single comparison and a multi-combo action to an unrolled

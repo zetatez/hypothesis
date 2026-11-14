@@ -27,7 +27,7 @@ const TITLE_STACK_MAX: usize = 128;
 const DECRPM_NOT_RECOGNIZED: i32 = 0;
 
 /// DECRQM "permanently reset" status (foot's `DECRPM_PERMANENTLY_RESET`): the
-/// mode is recognised but ST/RS never implements it, so it can never be set.
+/// mode is recognised but Hypothesis never implements it, so it can never be set.
 const DECRPM_PERMANENTLY_RESET: i32 = 4;
 
 /// Apply one DECCARA/DECRARA SGR parameter to a cell's attributes. Only the
@@ -333,13 +333,13 @@ impl Terminal {
             self.colors = self.color_stack[slot - 1].clone();
             self.color_stack_idx = slot - 1;
             // A whole-palette swap affects almost every cell, so foot damages the
-            // entire view + margins rather than per-index; ST/RS forces a full
+            // entire view + margins rather than per-index; Hypothesis forces a full
             // repaint (term_damage_view / term_damage_margins).
             self.render.render_full = true;
         }
     }
 
-    /// CSI sequences with a `$` (0x24) intermediate. ST/RS answers the ANSI form
+    /// CSI sequences with a `$` (0x24) intermediate. Hypothesis answers the ANSI form
     /// of DECRQM here, at `CSI Pm $ p`. ROUTING DIVERGENCE: foot answers IRM
     /// DECRQM at `CSI ? Pm p` instead (QUESTION private, final `p`, no `$`; see
     /// csi.c, the `case '?'` -> `case 'p'` block) and its `$` dispatch has no
@@ -349,7 +349,7 @@ impl Terminal {
         match final_byte {
             b'p' => {
                 // DECRQM (ANSI form): only mode 4 (IRM) is reportable, matching
-                // foot (foot routes this at `CSI ? Pm p`; st-rs at `CSI Pm $ p`).
+                // foot (foot routes this at `CSI ? Pm p`; hypothesis at `CSI Pm $ p`).
                 let param = self.vt_param_get(0, 0);
                 let status = if param == 4 {
                     decrpm(self.insert_mode)
@@ -415,7 +415,7 @@ impl Terminal {
         }
     }
 
-    /// DECCRA (`CSI Ts;Ls;Bs;Rs;Ps;Td;Ld;Pd $ v`) - copy a rectangle. ST/RS has
+    /// DECCRA (`CSI Ts;Ls;Bs;Rs;Ps;Td;Ld;Pd $ v`) - copy a rectangle. Hypothesis has
     /// no "pages", so source/dest page params must be 1.
     fn deccra(&mut self) {
         let Some((src_top, src_left, src_bottom, src_right)) = self.rect_area(0) else {
@@ -460,7 +460,7 @@ impl Terminal {
             }
             // foot erases the destination row's hyperlink ranges after the cell
             // copy (csi.c DECCRA: `grid_row_uri_range_erase(row, dst_left,
-            // dst_right)`). ST/RS holds OSC-8 links as row-level ranges, so the
+            // dst_right)`). Hypothesis holds OSC-8 links as row-level ranges, so the
             // cell copy above never moves them; clear the stale destination
             // links to match foot. (`dst_right == dst_left + cell_count - 1`.)
             row.uri_range_erase(dst_left, dst_right);
@@ -520,8 +520,8 @@ impl Terminal {
     }
 
     /// DECRQM status for a DEC private mode. Mirrors foot's `decrqm`: 0 = not
-    /// recognised, 1 = set, 2 = reset, 4 = permanently reset (a mode foot/ST/RS
-    /// never implements). Only the modes ST/RS actually tracks are reported.
+    /// recognised, 1 = set, 2 = reset, 4 = permanently reset (a mode foot/Hypothesis
+    /// never implements). Only the modes Hypothesis actually tracks are reported.
     fn decrqm_private(&self, param: i32) -> i32 {
         match param {
             1 => decrpm(self.application_cursor_keys),
@@ -547,7 +547,7 @@ impl Terminal {
             47 | 1047 | 1049 => decrpm(self.alt_screen),
             2004 => decrpm(self.bracketed_paste),
             2026 => decrpm(self.sync_updates),
-            // Mode 2027 (grapheme-cluster shaping). ST/RS clusters via utf8proc
+            // Mode 2027 (grapheme-cluster shaping). Hypothesis clusters via utf8proc
             // and measures widths with the grapheme-width = double method, so it
             // reports the live toggle state, matching foot's `csi.c::decrqm`
             // (which returns `decrpm(grapheme_shaping)` for its default DOUBLE
@@ -557,7 +557,7 @@ impl Terminal {
             2033 => decrpm(self.visibility_reports),
             2048 => decrpm(self.size_notifications),
             // Modes foot recognises but never implements -> "permanently reset"
-            // (4), not "not recognised" (0). These are out of scope for ST/RS
+            // (4), not "not recognised" (0). These are out of scope for Hypothesis
             // too: 9 = X10 mouse, 67 = DECBKM backarrow key, 1001 = highlight
             // mouse tracking, 1005 = UTF-8 mouse. Mirrors foot's `decrqm`.
             9 | 67 | 1001 | 1005 => DECRPM_PERMANENTLY_RESET,
@@ -565,7 +565,7 @@ impl Terminal {
         }
     }
 
-    /// The current enabled state of DEC private mode `param`, or `None` when ST/RS
+    /// The current enabled state of DEC private mode `param`, or `None` when Hypothesis
     /// does not track it (XTSAVE then skips it, as foot skips its unimplemented
     /// modes). Derived from [`decrqm_private`](Self::decrqm_private): 1 = set,
     /// 2 = reset; "not recognised"/"permanently reset" -> `None`.
@@ -614,13 +614,13 @@ impl Terminal {
         }
     }
 
-    /// CSI sequences with a `>` (0x3e) intermediate. ST/RS implements Secondary
+    /// CSI sequences with a `>` (0x3e) intermediate. Hypothesis implements Secondary
     /// Device Attributes (`CSI > c`), like foot's `case '>'`.
     fn csi_dispatch_gt(&mut self, final_byte: u8) {
         match final_byte {
             b'c' if self.vt_param_get(0, 0) == 0 => {
                 // Secondary DA: terminal type 1 (VT220), firmware version, 0.
-                // foot encodes its version as MMNNPP (two digits each); ST/RS
+                // foot encodes its version as MMNNPP (two digits each); Hypothesis
                 // does the same from its package version, kept in sync with the
                 // primary DA reply above.
                 let (major, minor, patch) = package_version();
@@ -638,7 +638,11 @@ impl Terminal {
                 // XTVERSION (`CSI > q`): reply `DCS > | <name>(<version>) ST`,
                 // like foot's `foot(...)`. Apps use it to detect the emulator.
                 let mut reply = StackBuf::new();
-                let _ = write!(reply, "\x1bP>|st-rs({})\x1b\\", env!("CARGO_PKG_VERSION"));
+                let _ = write!(
+                    reply,
+                    "\x1bP>|hypothesis({})\x1b\\",
+                    env!("CARGO_PKG_VERSION")
+                );
                 self.to_slave(reply.as_bytes());
             }
             b'm' => {
@@ -646,7 +650,7 @@ impl Terminal {
                 // no parameters it's "reset all" (a no-op in foot). Otherwise
                 // resource 4 = modifyOtherKeys: level 2 enables CSI-27 reporting,
                 // any other value reverts to level 1. Resources 0/1/2 (modify
-                // Keyboard/CursorKeys/FunctionKeys) are accepted but ignored - ST/RS
+                // Keyboard/CursorKeys/FunctionKeys) are accepted but ignored - Hypothesis
                 // always reports modifiers on cursor/function keys.
                 if !self.vt.params().is_empty() && self.vt_param_get(0, 0) == 4 {
                     self.modify_other_keys_2 = self.vt_param_get(1, -1) == 2;
@@ -660,13 +664,14 @@ impl Terminal {
         }
     }
 
-    /// CSI sequences with an `=` (0x3d) intermediate. ST/RS implements Tertiary
+    /// CSI sequences with an `=` (0x3d) intermediate. Hypothesis implements Tertiary
     /// Device Attributes (`CSI = c`), like foot's `case '='`.
     fn csi_dispatch_eq(&mut self, final_byte: u8) {
         if final_byte == b'c' && self.vt_param_get(0, 0) == 0 {
             // Tertiary DA: reply `DCS ! | <unit-id> ST`, the unit ID being four
-            // hex pairs. foot reports "FOOT"; ST/RS reports "STRS" (0x53545253).
-            self.to_slave(b"\x1bP!|53545253\x1b\\");
+            // hex pairs. foot reports "FOOT"; Hypothesis reports "HYPO"
+            // (0x4859504f), the name trimmed to the four-byte unit ID.
+            self.to_slave(b"\x1bP!|4859504f\x1b\\");
         }
     }
 
@@ -762,7 +767,7 @@ impl Terminal {
         }
     }
 
-    /// Window manipulation (`CSI Ps ; ... t`). ST/RS implements the constant-reply
+    /// Window manipulation (`CSI Ps ; ... t`). Hypothesis implements the constant-reply
     /// state/position ops (11 = report not-iconified, 13 = report position 0,0),
     /// the size/cell reports (14 = text-area/window px, 15 = screen px, 16 = cell
     /// px, 18 = text-area in chars, 19 = screen chars) and the title stack
@@ -917,7 +922,7 @@ impl Terminal {
             }
             // foot's `case '?'`/`'n'` one-shot queries:
             //
-            // `CSI ? 996 n` queries the theme mode (pairs with mode 2031). ST/RS is
+            // `CSI ? 996 n` queries the theme mode (pairs with mode 2031). Hypothesis is
             // single-theme, so it always reports dark: `CSI ? 997 ; 1 n` (foot: `;1`
             // dark, `;2` light).
             //
@@ -1009,7 +1014,7 @@ impl Terminal {
             1016 => self.set_mouse_reporting(set, MouseReporting::SgrPixels),
 
             // Niche keyboard/bell modes - tracked for DECSET/DECRST + DECRQM,
-            // like foot (ST/RS's input layer doesn't act on them; see the
+            // like foot (Hypothesis's input layer doesn't act on them; see the
             // fields' docs in `mod.rs`).
             1034 => self.meta_eight_bit = set,
             1035 => self.num_lock_modifier = set,
@@ -1152,7 +1157,7 @@ impl Terminal {
                 // a program may place it again without retransmitting).
                 self.gfx_clear_screen();
             }
-            // Mode 3 (erase scrollback) is a no-op: ST/RS has no scrollback
+            // Mode 3 (erase scrollback) is a no-op: Hypothesis has no scrollback
             // buffer, so there is nothing to erase. foot implements it via
             // `term_erase_scrollback` (terminal.c). Matches foot's pre-scrollback
             // behaviour (the grid was always ring-sized to visible rows only).

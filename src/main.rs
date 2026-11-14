@@ -1,7 +1,8 @@
-//! ST/RS - a minimal Wayland terminal in pure Rust.
+//! Hypothesis - a minimal Wayland/X11 terminal in pure Rust.
 //!
-//! Parses command line arguments (`args`) and hands off to `window::run`,
-//! which drives the Wayland window, PTY and terminal core.
+//! Parses command line arguments (`args`) and hands off to `window::run` or
+//! `x11::run` (see [`run_backend`]), which drive the window, PTY and terminal
+//! core of the selected backend.
 
 mod args;
 #[cfg(feature = "box-drawing")]
@@ -119,7 +120,7 @@ mod defaults {
         // typically a taskbar highlight. `None` is foot's default (off).
         //
         // A compositor that does not implement xdg-activation cannot be asked, and
-        // the request is dropped: foot instead paints its margins red, which ST/RS
+        // the request is dropped: foot instead paints its margins red, which Hypothesis
         // does not do (see `bell-urgent-no-red-margins` in `doc/port.rst`).
         pub bell_urgent: Option<bool>,
         // Raise a desktop notification on BEL (foot's `bell.notify`), reading
@@ -130,7 +131,7 @@ mod defaults {
         pub bell_notify: Option<bool>,
         // Underline OSC-8 hyperlinks. `Some(true)` underlines them always (foot's
         // `url.osc8-underline=always`); `None`/`Some(false)` is foot's default
-        // (`url-mode`) - since ST/RS has no URL mode, links are then not underlined
+        // (`url-mode`) - since Hypothesis has no URL mode, links are then not underlined
         // (but stay clickable via the open-url modifier).
         pub osc8_underline: Option<bool>,
         // Cursor shape (foot's `cursor.style`): block, underline, beam, or hollow
@@ -198,8 +199,8 @@ mod defaults {
         // `None` falls back to the regular `font` list (foot's `fonts[i] else
         // fonts[0]`), deriving the variant from the primary; a set-but-blank list
         // is a startup error, as foot fails config load. Each entry renders at
-        // its own `:size` (default 8pt, as foot) inside the cell, whose geometry
-        // follows the regular primary.
+        // its own `:size` (default 24px, st's `pixelsize=24`) inside the cell,
+        // whose geometry follows the regular primary.
         pub font_bold: Option<&'static [&'static str]>,
         pub font_italic: Option<&'static [&'static str]>,
         pub font_bold_italic: Option<&'static [&'static str]>,
@@ -225,9 +226,6 @@ mod defaults {
         // `cursor.underline-thickness` font-derived). `None` keeps foot's default.
         pub beam_thickness: Option<f32>,
         pub cursor_underline_thickness: Option<f32>,
-        // Font-size zoom step in points (foot's `font-size-adjustment`, default
-        // 0.5). `None` keeps foot's default.
-        pub font_size_adjustment: Option<f32>,
         // Threads that paint the grid's rows (foot's `[main] workers=`). `None`
         // keeps foot's default, one per online CPU; `Some(0)` paints them on the
         // main thread, as foot's `workers=0` does. Pixels are the same either
@@ -308,7 +306,6 @@ mod defaults {
                 strikeout_thickness: None,
                 beam_thickness: None,
                 cursor_underline_thickness: None,
-                font_size_adjustment: None,
                 render_workers: None,
                 box_drawing_base_thickness: None,
                 box_drawing_solid_shades: None,
@@ -327,11 +324,13 @@ mod notify;
 mod pty;
 mod region;
 mod render;
+mod runtime_config;
 // Terminal-emulation core, lifted from foot.
 mod terminal;
 mod uri;
 mod utf8proc;
 mod window;
+mod x11;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -343,7 +342,12 @@ fn main() -> ExitCode {
     // isn't valid UTF-8.
     let words: Vec<OsString> = std::env::args_os().skip(1).collect();
     let mut parser = args::parser_new();
+    // Runtime config file first (it only fills unset fields), then the command
+    // line (which overrides it), then the file's default font size for any list
+    // entry still lacking a size - including one from `--font`.
+    let runtime = runtime_config::RuntimeConfig::load();
     let mut args = args::Args::default();
+    runtime.apply(&mut args);
     match parser.parse(&mut args, &words) {
         Ok(Parsed::Done) => {}
         Ok(Parsed::Help(parser)) => {
@@ -358,12 +362,35 @@ fn main() -> ExitCode {
         }
     }
 
+    runtime.apply_font_size(&mut args);
+
     // Exit with the child's status (foot propagates the slave's exit code).
-    match window::run(&args) {
+    match run_backend(&args) {
         Ok(code) => ExitCode::from(code),
         Err(err) => {
-            eprintln!("st-rs: {err}");
+            eprintln!("hypothesis: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Pick the windowing backend.
+///
+/// Both are compiled in; the environment decides at runtime. An explicit
+/// `HYPOTHESIS_BACKEND=wayland|x11` wins, otherwise a session with `WAYLAND_DISPLAY`
+/// gets the Wayland backend and one with only `DISPLAY` (an X11 session, or an
+/// XWayland-only launch) gets X11. With neither variable set, Wayland is tried
+/// so its error names the missing compositor.
+fn run_backend(args: &args::Args) -> Result<u8, Box<dyn std::error::Error>> {
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    match std::env::var("HYPOTHESIS_BACKEND").as_deref() {
+        Ok("wayland") => window::run(args),
+        Ok("x11") => x11::run(args),
+        Ok(other) => {
+            Err(format!("unknown HYPOTHESIS_BACKEND '{other}' (use wayland or x11)").into())
+        }
+        Err(_) if set("WAYLAND_DISPLAY") => window::run(args),
+        Err(_) if set("DISPLAY") => x11::run(args),
+        Err(_) => window::run(args),
     }
 }

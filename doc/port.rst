@@ -1,8 +1,8 @@
 ###################
-ST-RS porting notes
+Hypothesis porting notes
 ###################
 
-ST-RS ports its terminal-emulation logic from foot (
+Hypothesis ports its terminal-emulation logic from foot (
 ``1.28.x``:
 ``152487e494993ad7fb5633a27c7d7ad0f8810ea5``
 );
@@ -11,10 +11,10 @@ foot is the source of truth.
 This file records the two kinds of intentional difference found during porting audits:
 
 Documented divergences
-   Where ST-RS deliberately behaves differently from foot. Each item explains *why* the divergence is
+   Where Hypothesis deliberately behaves differently from foot. Each item explains *why* the divergence is
    correct and gives an independent reference (typically VTE ``0.81.0-84-gf2f37d86`` and/or the relevant spec).
 Documented fixes
-   Places where foot's own logic looks like a bug, and ST-RS does the correct thing instead.
+   Places where foot's own logic looks like a bug, and Hypothesis does the correct thing instead.
 
 ..
    Every entry is identified by a **stable tag** (the kebab-case word in its heading, e.g. ``overlong-utf8``),
@@ -26,7 +26,7 @@ Documented fixes
 Documented divergences
 **********************
 
-Places where ST-RS intentionally differs from foot.
+Places where Hypothesis intentionally differs from foot.
 
 Terminal / VT
 =============
@@ -43,18 +43,18 @@ foot:
    to valid UTF-32."  Only surrogates (3-byte) and code points > U+10FFFF
    (4-byte) are rejected.
 
-ST-RS:
+Hypothesis:
    ``terminal/vt.rs`` rejects overlong encodings with U+FFFD.  A
    3-byte sequence yielding < U+0800 or a 4-byte sequence yielding < U+10000 is
    malformed; RFC 3629 section 3 and Unicode TR36 section 3.6 require rejection (a
    classic filter-bypass vector, e.g. an overlong ``/`` or NUL).  The W3 Encoding
    Standard decoder and VTE both reject -> U+FFFD.
 
-Note: ST-RS emits one U+FFFD *per rejected sequence*, not one per sub-part
+Note: Hypothesis emits one U+FFFD *per rejected sequence*, not one per sub-part
 (the W3 algorithm emits one per consumed byte).
 
 Note: for the cases foot *also* rejects -- surrogates (3-byte) and code points
-> U+10FFFF (4-byte) -- foot emits **nothing**, whereas ST-RS emits one U+FFFD
+> U+10FFFF (4-byte) -- foot emits **nothing**, whereas Hypothesis emits one U+FFFD
 per such sequence.  This is the same one-substitution-per-sequence policy
 applied uniformly to every malformed form, and matches the W3 Encoding
 Standard / VTE behaviour of substituting rather than silently dropping.
@@ -71,7 +71,7 @@ foot:
    ``if (!isxdigit(c)) rgb[i] |= 0;`` -- treats a non-hex digit as 0 and continues, accepting the
    malformed spec with a wrong colour.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``scale_channel`` / ``parse_legacy_color`` --
    ``to_digit(16)?`` -- returns ``None`` on the first non-hex digit, rejecting the
    whole spec.  This matches the real X11 ``XParseColor`` (which fails on a
@@ -93,7 +93,7 @@ foot:
    ``$`` intermediate.  Its plain ``$`` dispatch has no ``'p'`` case; the ``?$``
    block handles only the *DEC private* DECRQM (``CSI ? Ps $ p`` -> ``decrqm``).
 
-ST-RS:
+Hypothesis:
    ``terminal/csi.rs`` ``csi_dispatch_dollar`` answers the ANSI DECRQM at
    ``CSI Ps $ p`` (the ``$`` intermediate, no ``?``), matching DEC STD 070 /
    the VT510 manual, where ANSI-mode DECRQM is ``CSI Ps $ p``.
@@ -114,8 +114,8 @@ foot:
    *scrollback + screen rows* (``render.c``, the resize path). At foot's default
    scrollback that is a couple of thousand rows.
 
-ST-RS:
-   ``terminal/csi.rs`` ``csi_rep`` uses the same expression, but ST-RS keeps no
+Hypothesis:
+   ``terminal/csi.rs`` ``csi_rep`` uses the same expression, but Hypothesis keeps no
    scrollback, so its ring is the power of two above the screen rows alone -- at
    most twice the screen. A REP count between the two caps therefore repeats
    fewer times here, leaving the cursor elsewhere; the screen itself holds the
@@ -136,11 +136,11 @@ foot:
    fails (``decoded == NULL``) or is empty (``decoded[0] == '\0'``).  A payload that
    decodes to valid-but-non-UTF-8 bytes is offered to the clipboard as-is.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``osc_selection`` (the OSC 52 *set* path):
    ``base64::decode(data).filter(non-empty).and_then(|d| String::from_utf8(d).ok())``
    -- non-UTF-8 decoded bytes become ``None``, which *clears* the target rather
-   than setting it.  ST-RS's clipboard is ``Option<String>`` and is offered over
+   than setting it.  Hypothesis's clipboard is ``Option<String>`` and is offered over
    Wayland with the ``text/plain;charset=utf-8`` MIME type, so it cannot carry
    non-UTF-8 content; rejecting it is arguably more correct than foot advertising
    non-UTF-8 bytes under a ``charset=utf-8`` MIME.  Empty/decode-failure both unset,
@@ -156,7 +156,7 @@ foot:
    the ``g=`` value is stored verbatim, neither base64-decoded nor validated, so any
    byte sequence becomes the cache key.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``osc_99`` -- ``from_utf8(val).ok()`` rejects a
    non-UTF-8 ``g=`` (the chunk keeps the prior value). The icon cache id is an
    ``Option<String>`` keyed into a ``String``-keyed cache and is conceptually text
@@ -179,7 +179,7 @@ foot:
    *masking* the discarded sub-byte bits rather than checking them -- so a malformed
    tail like ``AB==`` decodes to ``\x00`` instead of being rejected.
 
-ST-RS:
+Hypothesis:
    ``crates/base64`` ``decode`` has two deliberate robustness differences.
 
    * *More lenient on whitespace:* ASCII whitespace is skipped, and the
@@ -214,7 +214,7 @@ foot:
    query start (``osc_from_clipboard``), its terminator at completion
    (``from_clipboard_done``).
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``PendingRead::stream`` runs each chunk through the same
    decoder/sink split (``OfferDecoder`` -> ``OfferSink``) straight to the PTY, with
    the same framing sites (``start_offer_read``, then completion).  Two content
@@ -223,19 +223,19 @@ ST-RS:
    - ``sanitize_stream`` is stricter than foot's raw per-chunk stream
      (``crlf-chunk-boundary``): foot collapses ``\r\n`` -> ``\r`` only when both
      bytes land in one ``read()`` chunk (its ``i + 1 < left`` look-ahead), so a CRLF
-     straddling a boundary reaches the slave as ``\r\r``.  ST-RS carries the deferred ``\r`` across and always
+     straddling a boundary reaches the slave as ``\r\r``.  Hypothesis carries the deferred ``\r`` across and always
      collapses -- the correct paste content.  The cost is latency, not content: a
      chunk-final bare ``\r`` waits for the next chunk, EOF or the 2 s abort.
-   - ST-RS routes the inactivity timeout through the same completion as EOF, where
+   - Hypothesis routes the inactivity timeout through the same completion as EOF, where
      foot's ``fdm_receive_timeout`` calls ``clipboard_receive_done`` directly and
      skips the decoder's ``finish`` hook -- so a ``text/uri-list`` timeout drops an
-     unterminated final URI in foot where ST-RS still decodes it (noted at
+     unterminated final URI in foot where Hypothesis still decodes it (noted at
      ``drain_offer_reads``).
 
 ``paste-own-text-shortcut``
 ---------------------------
 
-Pasting, or answering an OSC 52 query from, a selection ST-RS itself owns
+Pasting, or answering an OSC 52 query from, a selection Hypothesis itself owns
 completes synchronously from the stored text; foot round-trips it through
 the compositor.
 
@@ -249,7 +249,7 @@ foot:
    asynchronous path: opener at start, closer / OSC 52 terminator sampled at
    completion, held-back output released then.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``read_selection`` completes at once from ``clipboard_text``
    / ``primary_text`` (``OfferAction::complete_now``; the OSC 52 reply goes
    through ``OfferAction::done`` so its terminator is the live one foot's
@@ -273,7 +273,7 @@ foot:
    Either way, when the child has stopped reading, paste data written after
    normal bytes reaches the slave before them.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``PtyOut::queue_paste`` appends to the same FIFO as
    ``PtyOut::queue``, so paste data lands behind whatever backlog preceded
    the receive. Only observable when the child stops reading the PTY across a
@@ -298,12 +298,12 @@ foot:
    reduce to the screen top / bottom. Content scrolled up goes into scrollback, so an
    on-screen selection there is rarely cancelled.
 
-ST-RS:
+Hypothesis:
    ``selection.rs`` ``selection_scroll`` keeps the same
    non-scrolling-region overlap check, but retains no scrollback: the ring is sized
    as foot sizes its alt grid's (``num_rows`` a power of two above ``rows``), and a
    slot rotating into view is erased, so any row scrolled out of the region is
-   genuinely lost and the selection *must* be cancelled. ST-RS gates the inner test
+   genuinely lost and the selection *must* be cancelled. Hypothesis gates the inner test
    on the DECSTBM *region* edges (``region.start`` / ``region.end``); for the default full-screen
    region this coincides with foot's screen edges, and for a custom region it cancels
    as soon as a selected row would leave the region -- arguably more correct (foot
@@ -313,7 +313,7 @@ ST-RS:
 Input / keyboard (verified behaviors)
 =====================================
 
-These items document non-obvious input behaviors where ST-RS matches foot
+These items document non-obvious input behaviors where Hypothesis matches foot
 exactly.  They are recorded here because they are easy to get wrong and the
 corresponding tests cover them deterministically (no Wayland session needed).
 
@@ -327,10 +327,10 @@ foot:
    ``Ctrl+2`` which yields ``NUL``), so the key string is the digit itself; foot
    emits ``CSI 27 ; 5 ; <keysym> ~`` (e.g. ``CSI 27;5;49~`` for ``Ctrl+1``).
 
-ST-RS:
+Hypothesis:
    emits the same ``CSI 27 ; 5 ; <keysym> ~`` sequence.
 
-``Ctrl+0`` also does not control-transform, but in both foot and ST-RS it is
+``Ctrl+0`` also does not control-transform, but in both foot and Hypothesis it is
 the ``font-reset`` key binding (matched before key generation), so it resets the
 font size rather than emitting ``CSI 27;5;48~``.  That sequence is produced only
 as a fallthrough, if the binding is disabled.
@@ -344,7 +344,7 @@ foot:
    ``Ctrl+.`` yields ``"."`` (the period), not a control byte, so foot
    emits ``CSI 27 ; 5 ; 46 ~``.
 
-ST-RS:
+Hypothesis:
    emits the same sequence.
 
 ``super-mod-param``
@@ -356,7 +356,7 @@ foot:
    ``Super+Up`` -> ``ESC [ 1 ; 9 A``.  The ``MOD_META`` modifier parameter is 8,
    giving 1 + 8 = 9.
 
-ST-RS:
+Hypothesis:
    matches foot's modifier-parameter encoding for the logo (Super/Windows) key.
 
 ``alt-three-way``
@@ -370,7 +370,7 @@ foot:
    set and the result is UTF-8 re-encoded (``0x61 | 0x80 = 0xe1`` -> ``U+00E1``).
    With both off, Alt is ignored.
 
-ST-RS:
+Hypothesis:
    matches foot's three-way logic exactly.
 
 ``return-mods-csi27``
@@ -382,7 +382,7 @@ foot:
    ``Shift+Return`` -> ``CSI 27;2;13~``; ``Ctrl+Return`` -> ``CSI 27;5;13~``;
    ``Alt+Return`` -> ``ESC CR``; bare Return -> ``CR``.
 
-ST-RS:
+Hypothesis:
    matches foot in all four cases.
 
 ``keybind-subset-match``
@@ -397,10 +397,10 @@ foot:
    **not** trigger a ``Ctrl+Shift`` Copy binding; the keypress falls through to the
    application.
 
-ST-RS:
+Hypothesis:
    ``keybind.rs`` ``Bind::matches`` -- ``mods.contains(self.mods)`` -- the
    bind's modifiers must be a *subset* of those held, so extra modifiers are
-   ignored (``Ctrl+Shift+Alt+C`` still copies).  Deliberate: it mirrors ST-RS's
+   ignored (``Ctrl+Shift+Alt+C`` still copies).  Deliberate: it mirrors Hypothesis's
    prior hardcoded ``Ctrl+Shift`` checks and is covered by ``keybind_tests.rs``.
    Narrow surface (only the handful of terminal-local shortcuts); the trade-off is
    that an application cannot receive a superset chord that overlaps a binding.
@@ -410,12 +410,12 @@ matches the exact set ``mods & ~consumed`` with locked (CapsLock/NumLock)
 modifiers filtered out (``get_current_modifiers`` + ``key_press_release``):
 because its match is exact, it must subtract the modifiers consumed to form the
 symbol (e.g. the Shift that capitalises ``c`` into ``C`` for a ``Ctrl+Shift+c``
-binding) and any lock, or the binding would never equal ``bind->mods``. ST-RS
+binding) and any lock, or the binding would never equal ``bind->mods``. Hypothesis
 matches the effective set as a subset, so a consumed Shift or a held lock is
 simply an *extra* modifier that ``contains`` ignores - the binding still fires.
-Subtracting consumed modifiers here (as foot does) would in fact *break* ST-RS:
+Subtracting consumed modifiers here (as foot does) would in fact *break* Hypothesis:
 the ``Ctrl+Shift+c`` press resolves to symbol ``C`` with Shift consumed, leaving
-only ``Ctrl``, which is not a superset of the binding's ``Ctrl+Shift``. So ST-RS
+only ``Ctrl``, which is not a superset of the binding's ``Ctrl+Shift``. So Hypothesis
 deliberately does NOT subtract consumed/locked modifiers;
 the subset match is the equivalent, and the two designs must stay paired.
 
@@ -432,7 +432,7 @@ foot:
    (``maybe_repair_key_combo``), so e.g. a ``plus`` binding is found whether ``+``
    is reached shifted or on its own level.
 
-ST-RS:
+Hypothesis:
    ``keybind.rs`` ``Bind::matches`` / ``list_matches`` does a single pass over
    the translated symbol, compared case-insensitively for ASCII letters
    (``keysym_eq``/``keysym_lower``: ``Ctrl+Shift+c`` reports ``C`` and still matches
@@ -440,8 +440,8 @@ ST-RS:
    simply enumerates both variants -- ``font-increase`` binds ``KEY_equal`` AND
    ``KEY_plus``, ``font-decrease`` binds ``KEY_minus`` AND ``KEY_underscore`` -- so
    the shifted form is matched directly without a keymap round-trip. This covers
-   ST-RS's fixed, compile-time binding set exactly; foot's dynamic three-pass
-   machinery exists for arbitrary user-configured bindings, which ST-RS does not
+   Hypothesis's fixed, compile-time binding set exactly; foot's dynamic three-pass
+   machinery exists for arbitrary user-configured bindings, which Hypothesis does not
    have (config is compile-time only). Paired with ``keybind-subset-match``.
 
 Rendering / font-metric choices
@@ -468,7 +468,7 @@ foot:
    leave it fractional, and the ``int`` truncates.  Falls back to
    ``fonts[0]->max_advance.x`` (fcft ``ceil``s it) when 'M' is absent.
 
-ST-RS:
+Hypothesis:
    ``font.rs`` ``hinted_advance`` -- ``FtScale::round_px`` over the font-unit
    advance, which is the autohinter's ``FT_PIX_ROUND(FT_MulFix(..))`` exactly, so
    the cell width (``compute_metrics``) and the monospace check
@@ -481,12 +481,12 @@ ST-RS:
    which swash reports raw),
    checked the same way against fcft's arithmetic.
 
-   Residual: ST-RS reads no fontconfig hint settings and runs no bytecode, so
-   hinting off gets foot a truncated advance where ST-RS rounds, and full hinting
+   Residual: Hypothesis reads no fontconfig hint settings and runs no bytecode, so
+   hinting off gets foot a truncated advance where Hypothesis rounds, and full hinting
    on an instructed font (DejaVu Sans Mono, Liberation Mono, Bitstream Vera, at
    fractional sizes) can move it a pixel either way.  A bitmap strike (Noto Color
    Emoji) differs too: FreeType takes ``FT_Select_Metrics`` (no ``y_scale``) and
-   fcft applies a ``pixel_size_fixup`` ST-RS has no equivalent of -- reachable only
+   fcft applies a ``pixel_size_fixup`` Hypothesis has no equivalent of -- reachable only
    with such a font as ``font=``, the style primary being the only face read.
 
 ``curly-underline``
@@ -501,7 +501,7 @@ foot:
    band.  Their edges are straight lines, so the curl is a triangle wave;
    pixman feathers them by coverage.
 
-ST-RS:
+Hypothesis:
    ``render.rs`` ``Surface::draw_curl``, which ``draw_underline`` calls for
    ``UnderlineStyle::Curly`` -- draws the same wave column by column: ``2 * th``
    rows per column, centred on the line and cut by the band, with foot's ``th``
@@ -514,7 +514,7 @@ ST-RS:
    column's stroke is placed by rounding the line to the nearest whole row,
    where pixman would have spread it across two at partial alpha.  A
    partly-covered row is therefore painted whole or not at all -- and the
-   rounding is ST-RS's own, foot having nothing to round.
+   rounding is Hypothesis's own, foot having nothing to round.
 
    The other four styles (single/double/dotted/dashed) are exact.
 
@@ -531,9 +531,9 @@ foot:
    recently entered. A window straddling a 1x and a 2x output renders at whichever it
    entered last.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``recompute_scale`` takes the max integer
-   ``wl_output.scale`` over all the surface's current outputs. ST-RS binds
+   ``wl_output.scale`` over all the surface's current outputs. Hypothesis binds
    ``wl_compositor`` at ``version.min(4)``, so it never receives
    ``preferred_buffer_scale`` (v6) and the max is the live policy, not a legacy
    fallback. The max keeps a window straddling a 1x and a 2x output crisp on the
@@ -555,7 +555,7 @@ foot:
    ``fcft_rasterize_char_utf32``, each doing its own per-glyph fallback. Either way a
    base and its marks may come from different fonts.
 
-ST-RS:
+Hypothesis:
    ``font.rs`` ``cluster_face`` / ``rasterize_cluster`` always shapes and
    picks a single face for the cluster -- the first chain face (the primary heads
    the chain) covering every char, else the base character's font resolved exactly
@@ -582,7 +582,7 @@ foot:
    per-mark loop (``composed != NULL``), which positions marks by their own
    bearing rather than by shaping.
 
-ST-RS:
+Hypothesis:
    ``font.rs`` ``rasterize_cluster`` -- the failed glyph becomes an inkless
    ``Glyph`` with the shaped advance and offsets, and the rest of the run is
    drawn where shaping placed it.  The glyph index came from this font's own
@@ -607,7 +607,7 @@ foot:
    keeping the instance for the font's lifetime. fontconfig built that charset
    when it scanned the font, from FreeType's char index over every cmap.
 
-ST-RS:
+Hypothesis:
    ``font.rs`` ``Coverage`` / ``FallbackEntry::covers`` -- the set is derived
    from the face's own ``cmap`` (the one subtable swash's ``Charmap`` reads),
    the first time a search asks any entry naming that file - the four style
@@ -635,7 +635,7 @@ foot:
    (horizontal/vertical RGB/BGR), and fcft/FreeType then produce per-channel (RGB)
    coverage that pixman blends with subpixel antialiasing.
 
-ST-RS:
+Hypothesis:
    ``font.rs`` ``rasterize_gid`` ``Format::Alpha``; ``render.rs`` renders an
    8-bit alpha (grayscale) coverage mask and blends a single alpha channel, so text is
    always grayscale-antialiased. Subpixel rendering needs a per-channel-coverage
@@ -657,18 +657,24 @@ foot:
    valueless width constants, e.g. ``:condensed``) influence matching and
    FreeType rasterisation.
 
-ST-RS:
+Hypothesis:
    ``args.rs`` ``parse_font_segment`` accepts the full key set (so a valid foot
    spec never errors here) but uses only the keys above; the swash rasterizer has
    no fontconfig render-option plumbing (the same backend gap as
    ``subpixel-rendering`` / ``cell-width-unhinted``).  Unknown keys error exactly
-   as ``FcNameParse`` does.  Two residuals of the same kind: foot's
-   ``FcFontSort`` pattern carries the entry's size and dpi, which can influence
-   ranking for bitmap fonts (ST-RS sorts on family + weight/slant only); and
-   ST-RS's synthetic bold/oblique (``font.rs`` ``synthetic_style``) hardcodes
-   fontconfig's stock 90-synthetic.conf rules, where foot reads whatever
-   ``FC_EMBOLDEN`` / ``FC_MATRIX`` the user's actual fontconfig rules produce -
-   a user who edits or disables 90-synthetic.conf diverges.
+   as ``FcNameParse`` does.  Point sizes (``:size=``) follow the display DPI on
+   X11: the backend reads the root window's ``Xft.dpi`` resource (falling back to
+   the screen's millimeter size, as Xft does), so ``:size=14`` renders at the
+   same physical size as an Xft client such as st.  An explicit ``:pixelsize=``
+   is never scaled, a ``:dpi=`` attribute is still ignored, and Wayland keeps the
+   96 dpi logical base (the compositor supplies the scale instead).  Two
+   residuals of the same kind: foot's ``FcFontSort`` pattern carries the entry's
+   size and dpi, which can influence ranking for bitmap fonts (Hypothesis sorts
+   on family + weight/slant only); and Hypothesis's synthetic bold/oblique
+   (``font.rs`` ``synthetic_style``) hardcodes fontconfig's stock 90-synthetic.conf
+   rules, where foot reads whatever ``FC_EMBOLDEN`` / ``FC_MATRIX`` the user's
+   actual fontconfig rules produce - a user who edits or disables
+   90-synthetic.conf diverges.
 
 Rendering / render threads
 ==========================
@@ -685,14 +691,14 @@ foot:
    freed only by ``fcft_destroy``, which ``term_set_fonts`` (terminal.c) reaches when ``reload_fonts``
    builds new ``fcft_font`` objects for a new size or dpi.  So within one size the caches only grow.
 
-ST-RS:
+Hypothesis:
    ``font.rs`` ``Font::glyph`` and ``Font::cluster_glyph`` clear their table when it is past its cap.  The
    cap is twice the grid's cell count (``Font::set_grid_cells``, which the window calls where it re-sizes
    its other per-grid buffers), floored at 4096 glyphs and 1024 clusters.
 
    Why diverge: the keys are content-controlled, so an unbounded table is a memory leak an adversarial
    stream drives -- the same reasoning capped the fallback chain's per-``char`` memo, which reached
-   ~100 MB before it was bounded.  fcft can keep everything because it hands out bare pointers; ST-RS
+   ~100 MB before it was bounded.  fcft can keep everything because it hands out bare pointers; Hypothesis
    hands out refcounted entries, so a clear cannot invalidate what a frame in flight is painting from.
 
    Why the grid: a clear costs re-rasterizing whatever the screen still shows.  A fixed 4096 is a ninth
@@ -721,7 +727,7 @@ foot:
    Entries live until ``fcft_destroy``, which is what lets the returned pointer
    outlive the lock.
 
-ST-RS:
+Hypothesis:
    ``font.rs`` ``GlyphView`` -- one per render thread and one for the calling
    thread, which paints rows too (``render-workers-wake-per-row``).  A hit reaches
    no shared state; a miss goes to ``Font::glyph``, which is fcft's structure
@@ -761,7 +767,7 @@ foot:
    ``workers.queue`` plus one ``-1`` sentinel per worker, then waits on ``done`` once per worker.  Posts and waits
    are per worker, not per row.
 
-ST-RS:
+Hypothesis:
    ``render/workers.rs`` ``Frame::finish`` wakes ``min(count, rows - 1)`` workers
    (foot's ``sem_post`` count being ``Queue::to_join``) and takes rows from the
    same queue on the calling thread.  A one-row frame wakes nobody; a full repaint
@@ -776,7 +782,7 @@ ST-RS:
    Frames carrying a ``Workers::reclaim`` request are the exception both ways: they
    wake every worker whatever the row count, and wait every slot out.  The request
    is what they woke the pool for, and one left undelivered has the next frame
-   waking the pool again.  That policy is ST-RS's own -- each thread holds a glyph
+   waking the pool again.  That policy is Hypothesis's own -- each thread holds a glyph
    view and a damage buffer sized for a window that may be gone -- and foot has no
    counterpart for it.
 
@@ -802,7 +808,7 @@ foot:
    the job itself (``buf->age = 0``, ``shm_unref(last_buf)``, ``shm_addref(buf)``,
    ``last_buf = buf``).  ``buf->dirty[0]`` is left describing the frame before.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``Preapply`` copies the pixels and nothing else; ``post_preapply``
    records the two buffers and ``collect_preapply`` applies the rest after
    ``Workers::wait_task`` (foot's ``render_wait_for_preapply_damage``).  A render
@@ -814,7 +820,7 @@ ST-RS:
    buffer, a resize the wrong-sized ones), and the mapping outlives the
    ``PoolBuffer`` that was presenting it.
 
-   Two smaller differences follow from ST-RS's pool keeping only the target and the
+   Two smaller differences follow from Hypothesis's pool keeping only the target and the
    compositor-held buffers, where foot's shm chain holds more:
 
    - The pre-applied buffer's ``dirty`` is refreshed to the list it was brought up
@@ -824,7 +830,7 @@ ST-RS:
      only the pre-apply can create.  Either buffer would compose correctly, but the
      loser is purged, and purging the last frame costs a full repaint.
 
-   Not ported: foot's ``[tweak] preapply-damage`` (default on).  ST-RS ports no
+   Not ported: foot's ``[tweak] preapply-damage`` (default on).  Hypothesis ports no
    part of foot's ``[tweak]`` section.
 
 Rendering / frame composition
@@ -842,7 +848,7 @@ foot:
    the erase functions), and the ``overflowing_glyphs`` pre-pass in ``grid_render`` dirties the neighbour
    of a freshly written cell too.
 
-ST-RS:
+Hypothesis:
    ``render.rs`` ``PaintedCells`` keeps, for each screen cell, the cell it was last painted from -- its
    character and attributes -- with the columns it covered, and whether it drew the cursor, fell in the
    blink-off phase or took its underline from the row.
@@ -898,7 +904,7 @@ ST-RS:
    percent more for the whole-row test walking to a typed row's first dirty cell.
 
    foot promotes a frame that dirties every cell to a full repaint (``full_repaint_needed``), copying
-   nothing and repainting everything; ST-RS promotes it only when every row is left out of the copy, as a
+   nothing and repainting everything; Hypothesis promotes it only when every row is left out of the copy, as a
    program rewriting the whole screen dirties every cell.  A frame that scrolled leaves no row out, as
    foot's does, since the record cannot be read before the scroll replay moves it -- unless it dirtied
    every cell: then its scroll damage is dropped, as foot's ``force_full_repaint`` drops it, whatever
@@ -928,8 +934,8 @@ ST-RS:
    Testing which alignment the dirty cells match before replaying the scroll would serve both, at the
    cost of a second comparison path; not done.
 
-Wayland / window
-================
+Windowing / window
+==================
 
 ``viewport-grid-sized-buffer``
 ------------------------------
@@ -946,7 +952,7 @@ foot:
    ``surface_scale_explicit_width_height`` then sets the viewport destination to
    ``roundf(width / scale)``, and ``BUG()``\ s if that does not round back.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``compute_layout`` -- ``cols``/``rows`` come from the *configured*
    device size, not from the re-quantised buffer, so that a configure carrying our
    own destination back cannot walk the grid a cell smaller each time.  The
@@ -968,7 +974,7 @@ foot:
    only -- the DECSET 2033 visibility report -- and keeps rendering and
    presenting a suspended window exactly as a visible one.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``set_suspended`` -- sends the same visibility report,
    and additionally quiesces the render side: the released pool buffers are
    dropped (munmapped), presenting is gated off, and the text blink timer is
@@ -997,7 +1003,7 @@ foot:
    gets its final size without waiting on the ``TIOCSWINSZ`` timer, and content
    centring, disabled during the drag, is put back.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``relayout`` settles on ``changed ||
    term.resizing_interactively()``: a real resize, or a stashed grid to give
    back.  Both of foot's reasons are covered on those terms -- the settle sends
@@ -1009,10 +1015,42 @@ ST-RS:
    of a *change*.  A drag that never moved the grid, or one the settle timer
    already applied, ends silently here.
 
+``x11-backend``
+----------------
+
+A second windowing backend renders the same terminal core on X11.
+
+foot:
+   has no X11 backend (Wayland only).
+
+Hypothesis:
+   ``x11.rs`` -- a core X11 window over an XCB connection, driven by its own
+   event loop.  Frames go through MIT-SHM ``shm_put_image`` with damage
+   rectangles (plain ``put_image`` when the extension is missing, or when
+   ``HYPOTHESIS_X11_NO_SHM=1``); the X server's keymap is compiled through
+   ``libxkbcommon-x11`` so the layout matches ``setxkbmap`` rather than a guessed
+   evdev map; ICCCM/EWMH properties (``WM_HINTS``, ``WM_PROTOCOLS``,
+   ``WM_CLASS``/``_NET_WM_NAME``, size increments, window state) and core X
+   selections (``CLIPBOARD``/``PRIMARY`` plus OSC 52) stand in for xdg-shell and
+   ``wl_data_device``.
+
+   Deliberately not implemented on this backend, all optional protocol surface:
+   drag-and-drop, cursor shapes (OSC 22 is ignored; the pointer stays the text
+   XC_xterm glyph), interactive OSC 99 activation/close reporting (the query
+   still answers with an empty live list), and incremental (``INCR``) clipboard
+   transfers, which are skipped rather than mis-parsed.  The renderer keeps one
+   persistent framebuffer and uploads damage rectangles; it does not reuse
+   pooled buffers the way the Wayland path does, so a frame can copy a rectangle
+   the previous frame's text-sparing pass would have avoided.
+
+   The segment is overwritten only after a round trip confirms the server has
+   consumed the previous ``shm_put_image`` -- X11's asynchronous reads otherwise
+   let a later frame tear into an earlier one still being copied out.
+
 Unimplemented foot features (intentional)
 =========================================
 
-Whole foot features ST-RS deliberately does **not** port (as opposed to porting
+Whole foot features Hypothesis deliberately does **not** port (as opposed to porting
 with a behavioural difference).  Recorded here so a future reader does not treat
 the gap as an accidental omission.
 
@@ -1028,19 +1066,19 @@ foot:
    ``CSI = u`` (set), ``CSI > u`` (push), ``CSI < u`` (pop) and ``CSI ? u`` (query
    the active flags), backed by a per-grid flag stack.
 
-ST-RS:
+Hypothesis:
    ``input.rs`` ``key`` / ``terminal/csi.rs`` ``csi_dispatch`` -- only the
    legacy/xterm path exists.  There is no ``kitty_kbd`` state, no parallel key
    encoder, and the CSI dispatcher has no ``<`` private branch nor any ``u`` final
    under ``=``/``>``/``?``, so the enable/push/pop/query escapes are silently
    ignored.
 
-ST-RS implements the legacy ``modifyOtherKeys``/CSI-27 protocol (see
+Hypothesis implements the legacy ``modifyOtherKeys``/CSI-27 protocol (see
 ``ctrl-digit-csi27`` / ``ctrl-punct-csi27`` / ``return-mods-csi27``), which gives
 most applications the key disambiguation they need.  The Kitty protocol is a
 large, self-contained feature (a per-grid flag stack plus a second key-encoding
-path); rather than half-implement it, ST-RS leaves it out.  Consequence: an
-application that requests it (``CSI > 1 u``) never has it enabled, so ST-RS keeps
+path); rather than half-implement it, Hypothesis leaves it out.  Consequence: an
+application that requests it (``CSI > 1 u``) never has it enabled, so Hypothesis keeps
 emitting legacy bytes -- graceful degradation, not breakage -- and the ``CSI ? u``
 query goes unanswered, so feature-probing applications fall back to legacy.
 Programs that depend on Kitty-only distinctions (unambiguous Escape, key-release
@@ -1058,7 +1096,7 @@ parts are not, each for a stated reason.
 Unicode placeholders (``U=1``)
    The fork records a placement per cell: an ``ATTR_IMAGE`` glyph attribute plus
    a packed ``img`` word in every ``U+10EEEE`` cell, which the line redraw then
-   composites. ST-RS's ``Cell`` holds only ``wc`` and ``attrs``, so a placeholder
+   composites. Hypothesis's ``Cell`` holds only ``wc`` and ``attrs``, so a placeholder
    has nowhere to live. Supporting it means widening every cell (a hot struct
    copied per write and per scroll) or adding a side table keyed by coordinate
    that scroll, erase, resize and alt-screen would each have to maintain. A
@@ -1067,7 +1105,7 @@ Unicode placeholders (``U=1``)
 
 ``o=z`` compression (``i=32``)
    Raw ``f=24``/``f=32`` payloads are taken uncompressed. The fork inflates with
-   zlib; ST-RS would need an inflate dependency for a path kitty clients only use
+   zlib; Hypothesis would need an inflate dependency for a path kitty clients only use
    opportunistically. ``a=q,i=32`` therefore answers ``ENOTSUP`` so a client
    falls back to an uncompressed upload instead of sending data no decoder takes.
 
@@ -1079,6 +1117,26 @@ Shared-memory transmission (``t=s``, ``i=33``)
 Scrolling images out of view is handled by moving placements with the scroll and
 dropping those that leave the screen; there is no scrollback for a placement to
 scroll *into* (``doc/features.rst``).
+
+The rest of the protocol follows kitty's specification where the fork's code
+did not, in particular:
+
+- PNG ``f=100`` uploads keep the decoded colour type, so a greyscale or
+  palette source is not mistaken for RGBA.
+- An image number (``I``) is resolved across the whole store, newest image
+  first, including after the ones numbered earlier were deleted.
+- ``p=0`` place-only uploads still create a placement for every requested
+  multiplicity; chunk continuations reply once, under the originating chunk's
+  identity.
+- ``o``/``S``/``O``/``U`` (compression, size, offset, placeholder) are parsed,
+  so an unsupported value answers ``ENOTSUP`` instead of being silently
+  ignored; ``I``+``i`` in one command is ``EINVAL``.
+- Deletes apply across both screens as the spec's ``d`` values describe,
+  ``t=t`` removes the temp file, an unreadable ``t=f`` answers ``EBADF``, and a
+  path is refused if it names a device or FIFO.
+- The cursor advances by the requested ``c``/``r`` (not by the image's natural
+  size), placements draw in ``(z, image id)`` z-order, and no reply is sent for
+  commands that do not ask for one.
 
 ``bell-command-missing``
 ------------------------
@@ -1092,7 +1150,7 @@ foot:
    a cleared signal mask, ``SIG_DFL`` for SIGHUP/SIGPIPE and ``/dev/null`` on
    stdin, and is handed to foot's reaper.
 
-ST-RS:
+Hypothesis:
    the other four actions all happen, ``term_bell`` being split in two across
    the layers that own them: ``Terminal::bell`` raises the notification and the
    flash as the ``BEL`` is parsed, and ``window.rs`` ``State::ring_bell`` does
@@ -1101,14 +1159,14 @@ ST-RS:
 
 The other four bell actions are wiring: they hand an existing object to the
 compositor or to ``notify-send``.  This one is different in kind -- it is a
-general "run an arbitrary program" facility, which ST-RS otherwise has only for
+general "run an arbitrary program" facility, which Hypothesis otherwise has only for
 the shell it was started to host.  It brings a signal-safe ``pre_exec`` and a
 child to keep track of, for a feature that
 is off by default in foot and that a user can get from the shell side anyway --
 a ``PROMPT_COMMAND`` or a shell trap can react to a bell without the terminal
 spawning anything.  Consequence: ``bell.command`` and ``bell.command-focused``
-in a ``foot.ini`` have no ST-RS counterpart and are silently absent rather than
-rejected, since ST-RS reads no ``foot.ini``.
+in a ``foot.ini`` have no Hypothesis counterpart and are silently absent rather than
+rejected, since Hypothesis reads no ``foot.ini``.
 
 ``bell-urgent-no-red-margins``
 ------------------------------
@@ -1124,7 +1182,7 @@ foot:
    margin slivers in palette red (``render_urgency``) until
    ``term_kbd_focus_in`` clears the flag.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``State::ring_bell`` calls ``set_urgent`` under the same gate
    and ignores its result: where the compositor cannot be asked, the hint is
    simply lost.
@@ -1132,7 +1190,7 @@ ST-RS:
 The fallback exists because xdg-activation was new when foot added it; it is
 now widely implemented (wlroots, KDE, mutter), so the path is rarely reached.
 Porting it is not cheap.  foot repaints its margins every frame through
-``render_margin``, whereas ST-RS's ``render_margin`` (``window.rs``) paints the
+``render_margin``, whereas Hypothesis's ``render_margin`` (``window.rs``) paints the
 four bands once per *full* repaint and cells are painted over the rest, so the
 red slivers would need the colour switch in that fill plus a new force-full
 trigger on both the set and the clear edge -- more work than the bell actions
@@ -1147,7 +1205,7 @@ paints the bands and only the border geometry (foot takes
 --------------------------
 
 Box-drawing, block, braille and "Symbols for Legacy Computing" glyphs are drawn
-cell-exact by ST-RS from a port of foot's rasterizer, with the pixman primitives
+cell-exact by Hypothesis from a port of foot's rasterizer, with the pixman primitives
 it draws through written out.
 
 foot:
@@ -1161,8 +1219,8 @@ foot:
    multiplied by the cell's diagonal; the shades are solid or checkered by
    ``tweak.box-drawing-solid-shades``.  The glyphs are freed with the fonts (``term_set_fonts``).
 
-ST-RS:
-   ``box_drawing/glyphs.rs`` ``glyph`` is the same drawing, into 8-bit coverage always, ST-RS antialiasing
+Hypothesis:
+   ``box_drawing/glyphs.rs`` ``glyph`` is the same drawing, into 8-bit coverage always, Hypothesis antialiasing
    every glyph: the ``a1`` paths set full-coverage pixels, which is what their 1-bit image composites
    to.  The trapezoids and triangles are rasterized by sampling the grid pixman samples an 8-bit mask's
    edges on, 15 rows of 17 points a pixel, so a pixel on an edge can sit a level off pixman's.  The
@@ -1188,9 +1246,9 @@ foot:
    startup (``terminal.c`` ``term_init``) and a new instance for the
    ``spawn-terminal`` binding (``term_spawn_new``).
 
-ST-RS:
+Hypothesis:
    ``osc.rs`` has no OSC 7 arm and no ``cwd`` field, so the escape is
-   accepted-and-ignored. ST-RS has no spawn-in-directory action, and it inherits
+   accepted-and-ignored. Hypothesis has no spawn-in-directory action, and it inherits
    its own working directory, so a stored cwd would have no consumer; rather than
    carry dead state it does not track it. (If such a feature is added later, OSC 7
    should be ported alongside it.)
@@ -1206,10 +1264,10 @@ foot:
    ``{prompt_marker, cmd_start, cmd_end}`` from FTCS A/B/C/D, used for jump-to-
    previous-prompt and semantic command-output selection.
 
-ST-RS:
+Hypothesis:
    ``osc.rs`` has no OSC 133 arm and no per-row shell-integration state,
    so the marks are accepted-and-ignored. The features they drive need scrollback
-   (jump-to-prompt) or a semantic-selection command, neither of which ST-RS has, so
+   (jump-to-prompt) or a semantic-selection command, neither of which Hypothesis has, so
    the marks would have no consumer. (Port alongside such a feature if it is added.)
 
 ``osc11-alpha``
@@ -1224,10 +1282,10 @@ foot:
    ``rgba:`` or ``[pct]#`` background spec -- and the ``alpha`` config -- make the
    window translucent, with per-cell ``alpha-mode`` control.
 
-ST-RS:
+Hypothesis:
    ``osc.rs`` ``parse_color``; ``render.rs`` -- the colour parsers read and
    then DISCARD any alpha, and the shm buffer is always written opaque (alpha 0xff).
-   ST-RS has no transparency support at all (no config alpha, no ``alpha-mode``), so
+   Hypothesis has no transparency support at all (no config alpha, no ``alpha-mode``), so
    OSC 11/111 alpha has nothing to act on.  The RGB part is applied as normal; only
    the translucency is dropped.
 
@@ -1243,14 +1301,14 @@ foot:
    runs ``vim``; and ``-e`` is accepted-and-ignored (``case 'e': break;``) for xterm
    compatibility, so ``foot -e vim`` also works.
 
-ST-RS:
+Hypothesis:
    ``args.rs`` ``parser_new`` -- ``--`` is the only way to introduce a command; any
    other bare positional (including ``-e``) is an unknown argument.
    Deliberate: a typo'd option is never silently run as a program -- a small
    foot-gun / security guard -- at the cost of the universal ``terminal [-e] cmd``
-   idiom (a wrapper or alias that appends ``--`` restores it). ST-RS exposes a
+   idiom (a wrapper or alias that appends ``--`` restores it). Hypothesis exposes a
    per-window subset of foot's launch options -- ``-T -a -W -f -D -t -L -H`` under
-   foot's own names, the window size and startup state under ST-RS's
+   foot's own names, the window size and startup state under Hypothesis's
    (``cli-compat-option-names``), plus ``--foreground`` / ``--background``. The
    rest of foot's getopt surface -- config-file plumbing (``-c`` / ``-C`` /
    ``-o``), the server/client split (``-s``), logging -- stays out of scope.
@@ -1258,7 +1316,7 @@ ST-RS:
 ``cli-compat-option-names``
 ---------------------------
 
-Several foot option names are not accepted; ST-RS has its own for the same
+Several foot option names are not accepted; Hypothesis has its own for the same
 thing.
 
 foot:
@@ -1266,7 +1324,7 @@ foot:
    ``--window-size-pixels``, and the ``-m`` / ``--maximized`` + ``-F`` /
    ``--fullscreen`` pair.
 
-ST-RS:
+Hypothesis:
    ``args.rs`` ``parser_new`` -- use ``-a`` / ``--app-id``, ``-g`` / ``--geometry``
    (xterm's geometry letter; ``WxH`` only, no ``+X+Y``), and
    ``--window-state=normal|maximize|fullscreen``, which makes the states mutually
@@ -1291,15 +1349,15 @@ foot:
    version, so a name outside the table or newer than the compositor's version
    (``dnd-ask`` / ``all-resize``, v2) reaches the theme even with a shape device.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``apply_pointer_shape`` sets the pointer only through
    ``wp_cursor_shape_v1``; with no such manager it leaves the pointer alone, and it
    has no ``Hidden`` shape.  A client-side cursor needs a
    ``libwayland-cursor``-style theme loader plus a cursor surface, a self-contained
-   feature; rather than half-implement it ST-RS relies on the protocol every modern
+   feature; rather than half-implement it Hypothesis relies on the protocol every modern
    compositor advertises.  A name it cannot
    express falls to the grid I-beam / arrow, which with a v2 compositor leaves only
-   names no ST-RS-supported request produces.  foot's one pointer-hide trigger
+   names no Hypothesis-supported request produces.  foot's one pointer-hide trigger
    (``mouse.hide_when_typing``) defaults off, so the default matches too.
 
 Cosmetic / fidelity (accepted)
@@ -1319,7 +1377,7 @@ The remaining audit items affect no output and are accepted as-is:
 - **The dirty-marking pre-passes all run before the reconcile scan** (``window.rs``
   ``compose_frame`` step 1); foot dirties only the cursor at the top of
   ``grid_render`` and runs ``selection_dirty_cells`` and the ``overflowing_glyphs``
-  pre-pass after ``reapply_old_damage``.  ST-RS's scan therefore sees more dirty
+  pre-pass after ``reapply_old_damage``.  Hypothesis's scan therefore sees more dirty
   cells, which can only copy *less*: a row counts as full only when every cell of
   it is dirty, and ``render`` repaints every cell of the rows the copy declines
   (``render-skip-unchanged-cells`` keeps the others in it), so declining to copy
@@ -1328,14 +1386,14 @@ The remaining audit items affect no output and are accepted as-is:
 - **The scroll block's damage is recorded once, at content width** (``window.rs``
   ``compose_frame``); foot records it twice -- content width to
   ``wl_surface_damage_buffer``, full ``buf->width`` into ``buf->dirty[0]``, its
-  memmove moving whole strides.  ST-RS's one list feeds both, so an age-1 reconcile
+  memmove moving whole strides.  Hypothesis's one list feeds both, so an age-1 reconcile
   skips the margin slivers of the moved rows: uniform background, painted only by a
   full repaint's whole-buffer clear, and the first present is always full.  foot
   marks that union removable anyway.
 - **Layout cosmetics**: ``base64`` is one ``encode``/``decode`` pair vs foot's
   ``encode``/``encode_final``; precompose field order and ``Attributes`` bit
   positions are mirrored.
-- **ST-RS extras with no foot analog**: the Shift+KP_Insert primary-paste bind, the
+- **Hypothesis extras with no foot analog**: the Shift+KP_Insert primary-paste bind, the
   Ctrl+_ font-decrease bind, and ``selection_clip_to_screen`` after a resize.
 - **Styled-override face resolution** (``font.rs`` ``apply_face_overrides``): a
   configured ``font-bold`` / ``font-italic`` / ``font-bold-italic`` runs the 4-slot
@@ -1388,7 +1446,7 @@ WHAT'S WRONG:
    ``underline-thickness=0`` means "no underline" for every style but dotted, where
    it means "crash".
 
-ST-RS:
+Hypothesis:
    ``font.rs`` ``face_decorations`` floors the resolved override at one pixel
    (``pt_to_px(pt, scale).max(1)``), the same floor fcft applies to the font's own
    metric (``underline_strikeout_metrics``: ``round(max(1., thickness))``), so
@@ -1412,7 +1470,7 @@ Medium
 --------------------------------------
 
 With two selection receives in flight at once, foot lifts the paste
-hold-back when the *first* completes; ST-RS waits for the last.
+hold-back when the *first* completes; Hypothesis waits for the last.
 
 foot:
    ``selection.c`` ``receive_offer_done`` writes the closer, clears
@@ -1431,7 +1489,7 @@ WHAT'S WRONG:
    pastes' own chunks interleave in both programs (two streams into one
    slave); the defect is that non-paste bytes can land inside one.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``drain_offer_reads`` calls ``PtyOut::end_paste`` only once
    ``pending_reads`` is empty, so the hold-back covers the last receive too.
    ``dnd_drop`` matches foot in not re-checking the flag, which is why the
@@ -1464,7 +1522,7 @@ WHAT'S WRONG:
    The reply *prefix* is queued synchronously and is correct; only the terminator
    is mis-resolved.
 
-ST-RS:
+Hypothesis:
    captures the terminator at *request* time -- ``osc_selection`` records
    ``bel: self.vt.osc_bel`` into ``ClipboardOp::Query``, so ``window.rs`` always
    replies with the originating request's framing (test
@@ -1489,7 +1547,7 @@ WHAT'S WRONG:
    (legal on POSIX) is mis-quoted: the pasted command breaks, and the unquoted
    tail is a potential shell-injection vector.
 
-ST-RS:
+Hypothesis:
    ``window.rs::push_single_quoted`` uses the canonical ``'\''`` sequence
    (close quote, escaped literal quote, reopen quote), e.g. ``a'b`` -> ``'a'\''b'``
    -- unambiguous and POSIX-correct.
@@ -1513,7 +1571,7 @@ WHAT'S WRONG:
    dropped or pasted filename containing percent-encoded escapes is then a
    paste-injection vector - the same hardening concern as ``uri-single-quote-escape``.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` decodes each URI line first (``OfferDecoder::Uri`` ->
    ``decode_one_uri`` -> ``percent_decode``) and the paste sink
    (``OfferSink::Paste``) then runs ``sanitize_stream`` over the decoded bytes, so
@@ -1547,7 +1605,7 @@ WHAT'S WRONG:
    makes no guarantee that discrete events arrive on every axis simultaneously;
    per-axis tracking is the correct model.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` uses ``axis_have_discrete: [bool; 2]`` (index 0 = vertical,
    1 = horizontal).  Discrete events set only their own axis's flag; the other axis
    still processes its continuous events.  Intentional divergence.
@@ -1577,7 +1635,7 @@ WHAT'S WRONG:
    full-screen redraw by the program. foot gets both right when they happen by
    their own escape sequence; only the reset path misses them.
 
-ST-RS:
+Hypothesis:
    ``terminal/mod.rs`` ``soft_reset`` opens with ``render.damage_all()``, ahead
    of both, so DECSTR repaints (test
    ``decstr_repaints_what_reverse_video_left_inverted``). RIS repaints whichever
@@ -1607,7 +1665,7 @@ WHAT'S WRONG:
    -> U+FFFD. This is a deliberate foot shortcut, not an accident -- listed here
    because "accept overlong UTF-8" is a security-relevant error even if intentional.
 
-ST-RS:
+Hypothesis:
    rejects overlong (and surrogate / >U+10FFFF) -> U+FFFD.
 
 ``xparsecolor-bad-digit-accepted``
@@ -1621,9 +1679,9 @@ foot:
 
 WHAT'S WRONG:
    the real X11 ``XParseColor`` *fails* on a malformed spec; it never
-   substitutes 0. ST-RS and VTE both reject. Malformed input only.
+   substitutes 0. Hypothesis and VTE both reject. Malformed input only.
 
-ST-RS:
+Hypothesis:
    ``scale_channel`` / ``parse_legacy_color`` return ``None`` on a non-hex
    digit.
 
@@ -1646,7 +1704,7 @@ WHAT'S WRONG:
    hex digits per channel. Pathological/garbage input only; in practice degrades to
    a wrong colour rather than a crash, but it is genuine C UB.
 
-ST-RS:
+Hypothesis:
    rejects > 4 digits per channel (``scale_channel`` ``c.len() > 4``;
    ``parse_legacy_color`` ``digits > 4``) -- no UB, matches the X11 1-4-digit rule.
    (``xparsecolor-bad-digit``'s scope note flags the width leniency but not the UB.)
@@ -1668,7 +1726,7 @@ WHAT'S WRONG:
    with no digits is not a colour. Same malformed-input-accepted family as
    ``xparsecolor-bad-digit-accepted``. Malformed input only.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``parse_legacy_color`` rejects an empty hex body
    (``hex.is_empty()``), returning ``None`` (test
    ``parses_rgb_and_legacy_forms``).
@@ -1692,7 +1750,7 @@ WHAT'S WRONG:
    malformed-input-accepted family as ``xparsecolor-bad-digit-accepted`` and
    ``legacy-empty-hex-reject``. Malformed input only.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``scale_channel`` returns ``None`` on an empty field
    (``c.is_empty()``), rejecting the whole spec (test
    ``parses_rgb_and_legacy_forms``).
@@ -1730,7 +1788,7 @@ WHAT'S WRONG:
    spin is not narrowed to hold; without it the terminal goes when the drag ends
    rather than when the client exits.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``pty_pollfd`` drops the master from the poll set -- fd -1, which
    poll(2) ignores -- while a drag has the read paused *and* the master has
    reported a hangup, which the main loop remembers from the wake it would
@@ -1766,7 +1824,7 @@ WHAT'S WRONG:
    microseconds of each other; rare, but the report the client asked for is what
    goes missing.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``finalize_exited_notifications`` requires ``eof`` as well as a
    collectable child, and runs from both the SIGCHLD pass (``reap_children``)
    and the drain that reaches EOF (``poll_notifications``), so whichever of the
@@ -1799,7 +1857,7 @@ WHAT'S WRONG:
    admittedly unusual, but the press-time snapshot is the correct model: the
    decision at release should be consistent with the decision at press.
 
-ST-RS:
+Hypothesis:
    ``window.rs::MouseButtonTracker`` stores ``grabbed`` at press time;
    release uses ``released.grabbed`` instead of re-evaluating.  Intentional
    divergence.
@@ -1830,7 +1888,7 @@ WHAT'S WRONG:
    foot, where ECMA-48 single shifts (SS2/SS3) must affect only the next
    character. VTE confines a single shift to one glyph likewise.
 
-ST-RS:
+Hypothesis:
    ``terminal/mod.rs`` ``single_shift`` records the shift in a
    ``single_shift_pending`` *flag*, and the ASCII printer (``action_print``) reverts
    it after one printed glyph; an intervening SGR/IRM/OSC-8 never touches the flag.
@@ -1858,7 +1916,7 @@ WHAT'S WRONG:
    them (``ReallyReset`` -> ``TabReset``) and so does VTE; foot is the outlier,
    leaving stale custom stops after a full reset.
 
-ST-RS:
+Hypothesis:
    ``terminal/mod.rs`` ``reset`` reseeds the default 8-column stops explicitly,
    alongside the fields it transcribes from ``term_reset``; the soft reset
    (DECSTR) leaves them untouched, matching foot (test ``ris_resets_tab_stops``).
@@ -1881,7 +1939,7 @@ WHAT'S WRONG:
    exists so the client can correlate the reply with its request. Dropping it for
    a legal-but-unusual key order returns the wrong id.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``osc_99`` parses all metadata first, then emits the reply,
    so the echoed id is order-independent (test ``osc99_query_id_order_independent``).
 
@@ -1903,7 +1961,7 @@ WHAT'S WRONG:
    the seat; a compositor may reject one it considers stale. The keyboard serial
    can lag the most-recent input.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` tracks one ``last_serial`` updated on both keyboard and pointer
    events and uses it for the set, so the OSC 52 set always carries the freshest
    input serial - never staler than foot's, and the interactive copy / drag paths
@@ -1926,7 +1984,7 @@ WHAT'S WRONG:
    The point of changing the highlight colour is to recolour the current
    selection; foot defers it to an unrelated later redraw.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``dirty_default_color`` forces a full repaint for 17/19,
    so the highlight updates at once (test
    ``osc_selection_color_change_forces_repaint``).
@@ -1950,7 +2008,7 @@ WHAT'S WRONG:
    Button labels are arbitrary UTF-8; only the U+2028 line separator should split
    them. foot's byte-splitting corrupts common punctuation.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``osc_99`` holds the payload as UTF-8 and splits on the
    real ``'\u{2028}'`` character, so a label keeps its U+20xx punctuation (test
    ``osc99_buttons_split_on_real_u2028``).
@@ -1976,7 +2034,7 @@ WHAT'S WRONG:
    to one entry; foot's lookup and insert use different forced_width keys, so they
    never dedup.
 
-ST-RS:
+Hypothesis:
    ``terminal/mod.rs`` ``Composed::intern`` keys on ``(chars, forced_width)`` with
    the inherited forced width on both lookup and insert, so an identical re-fold
    hits the existing entry (test ``osc66_forced_fold_dedups_composed_entry``).
@@ -1999,7 +2057,7 @@ WHAT'S WRONG:
    ``o=invisible`` means "notify only when the window is not visible". Equating
    "not visible" with "not focused" fires for a visible-but-unfocused window.
 
-ST-RS:
+Hypothesis:
    ``notify.rs`` ``notification_should_show`` gates ``NotifyWhen::Invisible`` on
    real surface visibility (``window.rs``'s ``surface_outputs`` - whether any
    output currently shows the surface), honouring the protocol's literal semantic (test
@@ -2023,7 +2081,7 @@ WHAT'S WRONG:
    foot's own comment says it recognises only the ``notify`` command, so the prefix
    match is unintended. Malformed/unusual input only.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``osc_dispatch`` case 777 requires the field to equal
    ``notify`` exactly (``&payload[..sep] == b"notify"``), so a prefix or empty
    command field is ignored (test ``osc777_notify_command_only``).
@@ -2046,7 +2104,7 @@ WHAT'S WRONG:
    a decimal number; a non-digit is not a valid index and should reject, not
    mis-apply. Malformed input only.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``osc_color_table`` / ``osc_reset_table`` parse the index
    with ``parse::<usize>()``, so a non-numeric index is rejected - OSC 4 abandons
    the rest of the batch, OSC 104 skips that token. The out-of-range (``>= 256``)
@@ -2069,7 +2127,7 @@ WHAT'S WRONG:
    build time reports the wrong OS for a cross-built binary (built on one OS, run on
    another). Identical for a native build/run, so only the cross-build case differs.
 
-ST-RS:
+Hypothesis:
    ``terminal/dcs.rs`` ``special_capability`` -> ``os_sysname`` answers from
    ``uname(2)`` at run-time, so it always reports the OS actually running.
 
@@ -2096,7 +2154,7 @@ WHAT'S WRONG:
    then erase" TODO over this code). Reachable only via DECALN with an active
    styled underline.
 
-ST-RS:
+Hypothesis:
    ``terminal/mod.rs`` ``fill`` derives the underline from ``use_sgr_attrs``, so
    DECALN takes the trivial branch and erases any styled-underline ranges over the
    fill, giving a clean alignment screen (test
@@ -2131,7 +2189,7 @@ WHAT'S WRONG:
    and its ``draw_beam_cursor`` bar writes past the end of the shm mapping
    (reproduced under ASan, pixman 0.46.4).
 
-ST-RS:
+Hypothesis:
    ``render.rs`` ``Surface::clipped`` intersects with the clip and returns ``None``
    when nothing survives, so ``fill`` drops any rectangle of non-positive width or
    height: a negative thickness draws nothing, which is what foot does with a zero
@@ -2163,12 +2221,12 @@ WHAT'S WRONG:
    presented in an earlier frame (``CSI 1;80H`` then a double-width glyph)
    rather than ordinary sequential output.
 
-ST-RS:
+Hypothesis:
    ``terminal/mod.rs`` ``print_spacer`` dirties the row it writes, so the
    spacers reach the renderer in the frame that wrote them (test
    ``a_wrapping_wide_glyph_repaints_the_columns_it_pads``).  The flag sits with
    the write rather than in ``print_wide_wrap``, so a future third caller cannot
-   reintroduce it.  Note that ST-RS's ``print_insert`` dirties the row where
+   reintroduce it.  Note that Hypothesis's ``print_insert`` dirties the row where
    foot's does not, which masked the insert-mode half of this until it grew an
    early return for a zero-length shift.
 
@@ -2203,7 +2261,7 @@ WHAT'S WRONG:
    surface for the life of the terminal. No wrong pixels -- the incremental path
    simply stops, silently, on input a theme-aware program emits routinely.
 
-ST-RS:
+Hypothesis:
    the equivalent flags are one-shot. ``Terminal::take_render_full``
    ``mem::take``\ s ``render.render_full`` and ``present`` clears
    ``present.force_full`` as it reads it, so a margin-affecting change repaints
@@ -2229,7 +2287,7 @@ WHAT'S WRONG:
    correct; it just takes minutes to build.  One escape into a 24x80 grid:
 
       ====== ========= =========
-      input  foot      ST-RS
+      input  foot      Hypothesis
       ====== ========= =========
       224 KB    95 ms    2.4 ms
       448 KB   341 ms    4.1 ms
@@ -2242,7 +2300,7 @@ WHAT'S WRONG:
    never send.  Repeated ``t=`` escapes, same grid:
 
       ====== ================= ================
-      input  foot              ST-RS
+      input  foot              Hypothesis
       ====== ================= ================
       980 KB   61 ms,  267 MB   41 ms,   2 MB
       1.9 MB  140 ms,  1.0 GB   82 ms,   4 MB
@@ -2250,7 +2308,7 @@ WHAT'S WRONG:
       7.8 MB 1205 ms, 16.8 GB  326 ms,  17 MB
       ====== ================= ================
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` appends in place on both paths -- ``osc_99``'s ``b't'`` arm
    within an escape, and the merge into ``builder.note`` across escapes
    (``cur.push(',')`` then ``cur.push_str(&new)``) -- each amortised O(1) per
@@ -2268,12 +2326,12 @@ Audited clean (no foot bug found)
   + deferred-wrap, backspace reverse-wrap region guard, DECSTBM validation,
   origin-aware DSR, mouse encoding (SGR/urxvt/pixel, motion coalescing, wheel
   buttons, >255 normal-mode drop), resize-without-reflow ring re-indexing + the
-  wide-char truncation guard. ST-RS matches foot on every edge case checked.
+  wide-char truncation guard. Hypothesis matches foot on every edge case checked.
 - ``input.c`` / ``keymap.h``: modifier-parameter math (``1 + mods``), SS3->CSI
   demotion for modified cursor/F1-F4 keys, function-key tilde numbers,
   application-keypad finals, Backspace ``0x08`` vs ``0x7f``, Alt/meta ESC-prefix.
-  Match terminfo, VTE, and ST-RS. (The Shift/Ctrl+Escape CSI-27 emission is a
-  deliberate foot policy; CSI-27/modifyOtherKeys IS in ST-RS scope and matches
+  Match terminfo, VTE, and Hypothesis. (The Shift/Ctrl+Escape CSI-27 emission is a
+  deliberate foot policy; CSI-27/modifyOtherKeys IS in Hypothesis scope and matches
   foot -- see the ``ctrl-digit-csi27`` / ``ctrl-punct-csi27`` /
   ``return-mods-csi27`` entries above.)
 - ``vt.c`` / ``csi.c`` (aside from the fixes above): parser state tables,
@@ -2298,7 +2356,7 @@ foot:
    ``wayl_win_set_urgent`` does, and only because a pending activation token is
    already outstanding.
 
-ST-RS:
+Hypothesis:
    ``terminal/mod.rs`` ``Terminal::bell`` counts each one into
    ``bells_pending``, and ``window.rs`` rings that many times.  A program that
    writes 240 KB of ``BEL`` in one go therefore asks the compositor for a
@@ -2321,7 +2379,7 @@ foot:
    across the escapes assembling one notification; neither the payload nor the
    escape count is bounded.
 
-ST-RS:
+Hypothesis:
    ``terminal/osc.rs`` ``osc_99`` -- likewise. Growth is linear at 1x (measured),
    not the wrong complexity class that made ``osc99-category-join-quadratic``
    worth fixing, and nothing outliving the notification is unbounded: the icon
@@ -2344,7 +2402,7 @@ foot:
    the holes the steps before it made, and the range grows as the window walks
    the pool.
 
-ST-RS:
+Hypothesis:
    ``window.rs`` ``vacated_range`` -- the part of where the window was that where
    it is does not cover, which after a wrap is the whole of the old window. The
    pool ends up in the same state: each step already released what it passed, and

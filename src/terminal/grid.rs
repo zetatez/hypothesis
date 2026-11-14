@@ -2,7 +2,7 @@
 //!
 //! Ported from foot's `grid.c`/`grid.h`. The ring is a power-of-two array
 //! indexed with `(offset + row) & (num_rows - 1)`, so scrolling is O(1) (just
-//! bump `offset`). ST/RS has no scrollback, so its ring is sized as foot sizes
+//! bump `offset`). Hypothesis has no scrollback, so its ring is sized as foot sizes
 //! its *alt* grid's: the next power of two above the screen rows ([`ring_size`]),
 //! with the slots past the screen rotating into view as the grid scrolls. Those
 //! are the slots foot leaves NULL until it needs them; the ring here is at most
@@ -378,7 +378,7 @@ impl Row {
     }
 
     /// Clear underline runs over `[start, end]` (foot's `grid_row_underline_range_erase`).
-    /// st-rs silently no-ops when the row has no extra data; foot instead
+    /// hypothesis silently no-ops when the row has no extra data; foot instead
     /// `xassert`s `row->extra != NULL` and relies on a caller-side
     /// `row->extra != NULL` check (`grid_row_uri_range_erase` does the same).
     pub fn underline_range_erase(&mut self, start: i32, end: i32) {
@@ -411,7 +411,7 @@ impl Row {
 /// ring must be a power of two for [`Grid::absolute`] to index it with a mask,
 /// as `grid_row_absolute` does.
 fn ring_size(rows: i32) -> i32 {
-    // foot takes a `min` with its scrollback ceiling here; ST/RS's row count comes
+    // foot takes a `min` with its scrollback ceiling here; Hypothesis's row count comes
     // from the window, so the bound is an invariant rather than something to clamp.
     debug_assert!((1..1 << 30).contains(&rows));
     1 << (32 - (rows as u32).leading_zeros())
@@ -419,10 +419,10 @@ fn ring_size(rows: i32) -> i32 {
 
 /// The grid: a ring of rows plus the (saved) cursor. Mirrors foot's `struct grid`.
 ///
-/// foot separates two things ST/RS used to conflate: the **row objects** (its
+/// foot separates two things Hypothesis used to conflate: the **row objects** (its
 /// heap-allocated `struct row`s, at fixed addresses) and the **ring of pointers**
 /// to them (`struct row **rows`), which `grid_swap_row` permutes while the objects
-/// stay put. ST/RS mirrors that split: `rows` holds the objects at fixed indices
+/// stay put. Hypothesis mirrors that split: `rows` holds the objects at fixed indices
 /// (a row's index is its stable *identity*) and `ring` is the index permutation
 /// foot's pointer array is. Scrolling moves only `offset`/`ring`, never an object,
 /// so a remembered identity (e.g. the renderer's `last_cursor`, foot's
@@ -589,7 +589,7 @@ impl Grid {
 
     /// Refresh `cur_row` from the current cursor row and ring. foot does this
     /// inline (`cur_row = grid_row(grid, cursor.point.row)`) at every site that
-    /// moves the cursor between rows or permutes the ring; ST/RS funnels them here.
+    /// moves the cursor between rows or permutes the ring; Hypothesis funnels them here.
     #[inline]
     pub fn sync_cur_row(&mut self) {
         self.cur_row = self.row_identity(self.cursor.point.row);
@@ -609,7 +609,7 @@ impl Grid {
     /// (grid.c): the old width is read from the grid itself (`num_cols`) - a grid
     /// function needs no access to the owning terminal - but the screen rows are
     /// not a grid dimension, so both counts are passed in as foot passes
-    /// `old_screen_rows`/`new_screen_rows`. ST/RS has
+    /// `old_screen_rows`/`new_screen_rows`. Hypothesis has
     /// no scrollback, so there is no reflow. The cursors are carried across
     /// unclamped; the caller clamps them to the new dimensions.
     pub fn resize_without_reflow(

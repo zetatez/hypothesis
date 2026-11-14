@@ -97,7 +97,7 @@ fn word_selection_matches_foot_delimiters() {
     term.selection_start(0, 3, SelectionKind::Word, false); // inside "key=val&x#y"
     assert_eq!(term.selection_to_text().as_deref(), Some("key=val&x#y"));
 
-    // `:` is a delimiter (unlike ST/RS's old set): host:port splits.
+    // `:` is a delimiter (unlike Hypothesis's old set): host:port splits.
     let mut term = Terminal::new(4, 40);
     term.feed(b"host:8080");
     term.selection_start(0, 6, SelectionKind::Word, false); // inside "8080"
@@ -278,7 +278,7 @@ fn block_selection_returning_to_start_col_stays_rightward() {
 
     // FOOT commit 382e9a31: when a block drag moves right, then back to the
     // starting column, equality with the starting column is still rightward.
-    // ST/RS has no mutable direction field, but this pins the same behavior.
+    // Hypothesis has no mutable direction field, but this pins the same behavior.
     term.selection_start(0, 3, SelectionKind::Block, false);
     term.selection_update(1, 5);
     term.selection_update(1, 3);
@@ -322,7 +322,7 @@ fn block_selection_expands_composed_cluster() {
 fn block_selection_tab_swallows_filler() {
     // A TAB in a block selection must survive as one `\t`, swallowing its visual
     // filler spaces - foot's shared extract_one sets tab_spaces_left in block mode
-    // too. ST/RS's block path used to copy `\t` + the literal filler spaces.
+    // too. Hypothesis's block path used to copy `\t` + the literal filler spaces.
     let mut term = Terminal::new(4, 20);
     term.feed(b"\tab"); // tab (stop at col 8) + filler + "ab"
     term.selection_start(0, 0, SelectionKind::Block, false);
@@ -361,7 +361,7 @@ fn block_selection_of_blank_rows_yields_no_text() {
 fn block_selection_all_spacer_row_emits_no_line() {
     // A block row that is entirely wide-char continuation spacers (the lead sits
     // left of the block) must emit no line - foot returns early on spacers, before
-    // the new-row newline. ST/RS used to emit a spurious blank line. A
+    // the new-row newline. Hypothesis used to emit a spurious blank line. A
     // width-1 block on a middle row whose single column is a spacer is the only
     // way to get an all-spacer block row (spacers never sit adjacent).
     let mut term = Terminal::new(4, 20);

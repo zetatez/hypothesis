@@ -1,7 +1,7 @@
 //! Terminal core: the cell grid plus the action functions the VT parser drives.
 //!
 //! Ported from foot's `terminal.c` (the `term_*` grid actions) and `terminal.h`
-//! (the `struct terminal` state), trimmed to ST/RS's scope. Rendering, PTY,
+//! (the `struct terminal` state), trimmed to Hypothesis's scope. Rendering, PTY,
 //! input, scrollback and sixel are intentionally absent.
 //!
 //! foot is the source of truth.
@@ -98,7 +98,7 @@ pub enum ClipboardOp {
 /// 99 `o=`, foot's `enum notify_when`). foot's `notify_when` actually defaults to
 /// `NOTIFY_ALWAYS` (notify.h); the suppress-while-focused behaviour is a separate
 /// config field, `inhibit_when_focused` (default true, config.c), which foot ORs
-/// with `when != NOTIFY_ALWAYS` at the gate (notify.c). ST/RS has no such config
+/// with `when != NOTIFY_ALWAYS` at the gate (notify.c). Hypothesis has no such config
 /// field, so it folds foot's `inhibit_when_focused = true` into a
 /// [`NotifyWhen::Unfocused`] default here - same net effect (a notification for
 /// the window you're already looking at is suppressed), different field default.
@@ -199,7 +199,7 @@ pub struct Notification {
     /// OSC 99 `w=` expire timeout in ms -> `notify-send -t`.
     pub expire_ms: Option<i32>,
     /// OSC 99 `f=` app-name (base64) -> `notify-send --app-name`; falls back to
-    /// ST/RS's window app-id when absent.
+    /// Hypothesis's window app-id when absent.
     pub app_id: Option<String>,
     /// OSC 99 `t=` category (base64) -> `notify-send -c`.
     pub category: Option<String>,
@@ -241,7 +241,7 @@ impl Notification {
     /// `osc_notify` shape. Like foot's `osc_notify`, `focus` is on (a click
     /// raises the window) but nothing is reported back to the client. foot's
     /// `osc_notify` leaves `.when` zero-init = `NOTIFY_ALWAYS` and suppresses
-    /// while focused via its separate `inhibit_when_focused = true` config; st-rs
+    /// while focused via its separate `inhibit_when_focused = true` config; hypothesis
     /// has no such field, so it sets [`NotifyWhen::Unfocused`] here for the same
     /// net effect (see [`NotifyWhen`]).
     pub(crate) fn simple(title: String, body: Option<String>) -> Self {
@@ -272,7 +272,7 @@ impl Notification {
 /// the protocol lets a client stream a notification in chunks (title in one
 /// escape, body in another, each tagged with the same id), completing it with
 /// `d=1`. A different id discards the in-progress one. This is the *only*
-/// protocol state ST/RS keeps for notifications; it is dropped on RIS.
+/// protocol state Hypothesis keeps for notifications; it is dropped on RIS.
 ///
 /// The assembled notification lives inline in [`note`](Self::note): metadata
 /// merges write straight through to it and [`finish`](Self::finish) just moves
@@ -447,7 +447,7 @@ impl RenderState {
 /// into this registry, naming a base character followed by its combining marks
 /// (the renderer shapes the whole run into one composited glyph).
 ///
-/// Mirrors foot's `term->composed`. foot uses a hash-keyed BST; ST/RS only needs
+/// Mirrors foot's `term->composed`. foot uses a hash-keyed BST; Hypothesis only needs
 /// a stable `u32` key per distinct cluster, so a dedup'd vector suffices: the
 /// key *is* the insertion index (offset by `CELL_COMB_CHARS_LO`). Entries are
 /// never removed - live cells reference them by index, exactly as in foot.
@@ -665,10 +665,10 @@ impl Composed {
 /// Built-in default window title, used until the window layer supplies the
 /// configured one ([`Terminal::set_default_title`]) and as the `-T`/`config`
 /// fallback (see `args.rs`). foot's equivalent default is its `conf->title`.
-pub const DEFAULT_TITLE: &str = "st-rs";
+pub const DEFAULT_TITLE: &str = "hypothesis";
 
 /// Whether OSC-8 hyperlinks are underlined. foot's `url.osc8-underline` defaults
-/// to `url-mode` (underline only while URL mode is active); ST/RS has no URL mode,
+/// to `url-mode` (underline only while URL mode is active); Hypothesis has no URL mode,
 /// so the default is no underline (the link stays clickable). `config/user.rs`
 /// `osc8_underline: Some(true)` selects foot's `always`. The link's URI is stored
 /// regardless; this gates only the `url` underline bit (`term_print`).
@@ -736,7 +736,7 @@ fn default_tab_stops(cols: i32) -> Vec<i32> {
 /// byte as foot's union is, so choosing the printer is one test of the byte
 /// against zero. Each bit is written where the state it tracks changes. The bit
 /// positions are foot's, so the two records read against each other directly;
-/// that leaves bit 0, foot's `sixels`, permanently clear, as ST/RS has no sixel
+/// that leaves bit 0, foot's `sixels`, permanently clear, as Hypothesis has no sixel
 /// support to set it.
 #[derive(Debug, Default, Clone, Copy)]
 struct AsciiPrinterBits(u8);
@@ -779,7 +779,7 @@ impl AsciiPrinterBits {
 ///
 /// foot keeps the copy so its *final* reflow has the original text to reflow
 /// ("To be able to do the final reflow correctly, we need a copy of the original
-/// grid"). ST/RS has no reflow and needs the copy anyway, for a second reason
+/// grid"). Hypothesis has no reflow and needs the copy anyway, for a second reason
 /// foot gets for free: without it each intermediate size truncates what the one
 /// before it left, so dragging narrow and back wide loses the text in between.
 #[derive(Debug)]
@@ -805,7 +805,7 @@ pub struct Terminal {
     pub vt: Vt,
     pub grid: Grid,
     /// The inactive screen buffer. foot keeps `normal`+`alt` grids and a `grid`
-    /// pointer; ST/RS keeps the active grid in `grid` and stashes the other
+    /// pointer; Hypothesis keeps the active grid in `grid` and stashes the other
     /// here, `mem::swap`ping the two on an alternate-screen switch.
     inactive_grid: Grid,
     /// Whether the alternate screen buffer is active (DECSET 47/1047/1049).
@@ -888,7 +888,7 @@ pub struct Terminal {
     pub sync_begin_pending: bool,
     /// Grapheme cluster shaping (DECSET 2027). When off, ZWJ/flag/VS clusters
     /// no longer fold into one cell (only the legacy zero-width combining path
-    /// remains). Mirrors foot's `term->grapheme_shaping`; ST/RS has no config
+    /// remains). Mirrors foot's `term->grapheme_shaping`; Hypothesis has no config
     /// for it, so it defaults on and an app toggles it via mode 2027.
     pub grapheme_shaping: bool,
 
@@ -912,7 +912,7 @@ pub struct Terminal {
     /// Whether the compositor reports the window hidden (`xdg_toplevel`
     /// `Suspended`), the one input to the visibility report. Window state rather
     /// than terminal state - foot reads it straight off `term->window`, which
-    /// ST-RS mirrors here as it does `kbd_focus` - so it is preserved across RIS.
+    /// Hypothesis mirrors here as it does `kbd_focus` - so it is preserved across RIS.
     /// Updated by [`Terminal::suspended_changed`].
     window_suspended: bool,
 
@@ -934,7 +934,7 @@ pub struct Terminal {
     /// does not write it, like `alt_scrolling` / `sync_updates`.
     size_notifications: bool,
 
-    /// Theme-change reporting (DEC mode 2031). ST/RS is single-theme (dark), so
+    /// Theme-change reporting (DEC mode 2031). Hypothesis is single-theme (dark), so
     /// the change report never fires (the theme never changes), but the flag
     /// round-trips through DECSET/DECRST + DECRQM and `CSI ? 996 n` always answers
     /// dark, matching foot. Survives RIS (foot's `term_reset` leaves it).
@@ -1984,7 +1984,7 @@ impl Terminal {
         // a regional-indicator flag pair, or a VS-15/16 presentation selector -
         // it folds into that cell rather than starting a new one. foot does the
         // same via utf8proc when grapheme shaping is enabled (its default when
-        // the font backend is capable); ST/RS uses utf8proc (foot's c32width) for
+        // the font backend is capable); Hypothesis uses utf8proc (foot's c32width) for
         // both the boundary test and the resulting cell width. Returns true when
         // the char was folded; otherwise it prints as its own cell.
         //
@@ -2313,7 +2313,7 @@ impl Terminal {
             // and underline it when configured to; clear any stale link otherwise.
             // foot only sets `cell->attrs.url` when `conf->url.osc8_underline ==
             // OSC8_UNDERLINE_ALWAYS` (terminal.c); its default `OSC8_UNDERLINE_URL_MODE`
-            // leaves the url bit unset in `term_print`. ST/RS gates the bit on
+            // leaves the url bit unset in `term_print`. Hypothesis gates the bit on
             // `OSC8_UNDERLINE` (config), defaulting to foot's no-underline default;
             // the URI is stored either way, so the link stays clickable. `uri_range_put`
             // borrows the URI - it allocates only when a new run node is inserted, never
@@ -2395,7 +2395,7 @@ impl Terminal {
         // the *live* pen (`term->vt.underline`), not on `use_sgr_attrs`, so DECALN
         // run with a styled/coloured underline pen active leaves stale ranges over
         // the 'E' cells (its per-cell put is gated on `use_sgr_attrs` too, so it
-        // adds nothing either). ST/RS derives `underline` from `use_sgr_attrs`, so
+        // adds nothing either). Hypothesis derives `underline` from `use_sgr_attrs`, so
         // DECALN takes the trivial branch and scrubs those ranges - a clean
         // alignment screen. port.rst: decaln-styled-underline-keep.
         if underline.is_trivial() {
@@ -2847,7 +2847,7 @@ impl Terminal {
         // how the two stop reading against each other.
         self.render.damage_all();
 
-        // Past the transcription: state ST-RS keeps that foot has elsewhere or
+        // Past the transcription: state Hypothesis keeps that foot has elsewhere or
         // not at all.
         //
         // `region_scratch` needs no line. Every read of it is preceded by a
@@ -3157,7 +3157,7 @@ impl Terminal {
         // Ignore an event that does not change state, matching foot
         // (term_kbd_focus_in: `if (term->kbd_focus) return;` / term_kbd_focus_out:
         // `if (!term->kbd_focus) return;`), so a redundant enter/leave never
-        // re-emits the report. ST/RS is single-seat, so foot's "another seat still
+        // re-emits the report. Hypothesis is single-seat, so foot's "another seat still
         // holds focus" check has no analog.
         if self.kbd_focus == focused {
             return;
@@ -3204,7 +3204,7 @@ impl Terminal {
     }
 
     /// The two screen buffers under the names foot gives them: `(normal, alt)`.
-    /// ST/RS keeps whichever is on screen in `grid`, so the pair swaps with
+    /// Hypothesis keeps whichever is on screen in `grid`, so the pair swaps with
     /// [`Terminal::alt_screen`].
     fn screens(&self) -> (&Grid, &Grid) {
         if self.alt_screen {
@@ -3234,7 +3234,7 @@ impl Terminal {
 
     /// Resize the grid to `rows`x`cols` for a size the window has settled at,
     /// preserving on-screen content (truncated to the new size). Ported from
-    /// foot's `grid_resize_without_reflow`; ST/RS has no scrollback, so there is
+    /// foot's `grid_resize_without_reflow`; Hypothesis has no scrollback, so there is
     /// no reflow.
     ///
     /// A grid stashed by [`Terminal::resize_interactive`] is put back first, so
@@ -3317,7 +3317,7 @@ impl Terminal {
             self.selection_finalize();
         }
         // Drop the pending scroll spans *and* their buffer, as foot's
-        // `render_resize` does (`tll_free` on both grids' `scroll_damage`; ST/RS
+        // `render_resize` does (`tll_free` on both grids' `scroll_damage`; Hypothesis
         // shares one list, so one drop covers both). The spans are dead either
         // way - a resize forces a full repaint, which skips the replay - and
         // releasing the buffer is what makes the window-side reclaim in
@@ -3400,7 +3400,7 @@ pub fn push_row_interval(intervals: &mut Vec<(i32, i32)>, row: i32) {
 /// Whether `c` is printable, porting foot's `isc32print` (`iswprint`) without a
 /// locale-dependent libc call. foot's `is_valid_utf8_and_printable` applies this
 /// per code point to both the window title and the app-id; foot rejects every
-/// non-printable code point, not just C0/C1/DEL; ST/RS maps that to the stable
+/// non-printable code point, not just C0/C1/DEL; Hypothesis maps that to the stable
 /// non-printable Unicode general categories: control (Cc), format (Cf - e.g.
 /// U+200B ZWSP, ZWJ, U+FEFF BOM, the bidi marks) and the line/paragraph
 /// separators (Zl/Zp - U+2028/U+2029). Everything else (letters, marks, numbers,

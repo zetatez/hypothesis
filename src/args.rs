@@ -1,6 +1,8 @@
 //! Command line argument parsing.
 //!
-//! ST/RS takes no configuration files; every option is passed as an argument.
+//! Every option is passed as an argument; the optional runtime config file
+//! (`runtime_config`) only supplies default font settings before the command
+//! line is parsed.
 
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
@@ -15,7 +17,7 @@ use crate::uri::{host_is_localhost, uri_parse};
 /// The `TERM` value handed to the child when `-t`/`--term` is not given (foot's
 /// `FOOT_DEFAULT_TERM`). Its terminfo entry must be installed for full-feature
 /// operation - see [`crate::pty`].
-pub const DEFAULT_TERM: &str = "st-rs";
+pub const DEFAULT_TERM: &str = "hypothesis";
 
 /// How the window is mapped initially. `Normal` lets the compositor place a
 /// plain toplevel; `Maximized`/`Fullscreen` request the corresponding xdg-shell
@@ -31,18 +33,55 @@ pub enum WindowMode {
 
 /// One entry of a font list (foot's `struct config_font`). `family` is a family
 /// *name* to resolve, or a path to a font file; `None` keeps the built-in probe
-/// order. `size_px` is the entry's pixel size, or `None` for the default (foot's
-/// 8pt, `config_font_parse`); the primary entry's size sets the cell geometry
-/// and every entry renders at its own (see [`FontSpec`]). `bold` / `italic`
-/// carry an explicit `:weight=` / `:slant=` / `:style=` request (foot's
+/// order. `size_px` is an explicit `:pixelsize=` in device pixels; `size_pt` is
+/// a `-size`/`:size=` in points, resolved against the display DPI by
+/// [`FontSpec::at_dpi`] (`None` for the default, 24 device pixels - st's
+/// `pixelsize=24`). An explicit pixel
+/// size always wins over a point size. The primary entry's size sets the cell
+/// geometry and every entry renders at its own (see [`FontSpec`]). `bold` /
+/// `italic` carry an explicit `:weight=` / `:slant=` / `:style=` request (foot's
 /// `FcNameParse` keeps these in the pattern); `None` leaves the weight/slant to
 /// the style slot, `Some` forces it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FontEntry {
     pub family: Option<String>,
     pub size_px: Option<f32>,
+    pub size_pt: Option<f32>,
     pub bold: Option<bool>,
     pub italic: Option<bool>,
+}
+
+impl FontEntry {
+    /// The entry's pixel size at the 96 dpi base resolution, which is what a
+    /// spec carries after parsing and what the Wayland backend uses (logical
+    /// pixels). An explicit `:pixelsize=` is returned unchanged; a point size
+    /// converts at 96 dpi. `None` leaves the caller's default to apply.
+    pub fn size_px_96(&self) -> Option<f32> {
+        self.size_px
+            .or_else(|| self.size_pt.map(|pt| pt * (96.0 / 72.0)))
+    }
+
+    /// The entry's pixel size at `dpi`, with a point size converted there and
+    /// an explicit pixel size passed through. This is how the X11 backend
+    /// matches Xft, which resolves `:size=` at `Xft.dpi`.
+    pub fn size_px_at(&self, dpi: f32) -> Option<f32> {
+        self.size_px
+            .or_else(|| self.size_pt.map(|pt| pt * dpi / 72.0))
+    }
+
+    /// The same entry with its sizes resolved at `dpi`: `size_px` carries the
+    /// effective pixel size and `size_pt` is cleared, so the font loader - which
+    /// only ever needs pixels - sees one consistent size per entry. An entry
+    /// with neither size gets the default 24 device pixels ([`DEFAULT_ENTRY_PX`]).
+    /// That default is in *pixels*, so unlike a point size it does not change
+    /// with `dpi`.
+    fn at_dpi(&self, dpi: f32) -> Self {
+        Self {
+            size_px: self.size_px_at(dpi).or(Some(crate::font::DEFAULT_ENTRY_PX)),
+            size_pt: None,
+            ..self.clone()
+        }
+    }
 }
 
 /// A parsed font list (`--font`, or a configured `font`/`font-*`). Mirrors foot's
@@ -69,11 +108,21 @@ impl FontSpec {
         self.primary().and_then(|e| e.family.as_deref())
     }
 
-    /// The primary entry's pixel size, or `None`. This is the size that fixes the
-    /// cell geometry; every other entry renders at its own size inside that cell
-    /// (foot instantiates each list entry at its own size).
+    /// The primary entry's pixel size at the 96 dpi base resolution, or `None`.
+    /// This fixes the cell geometry; every other entry renders at its own size
+    /// inside that cell (foot instantiates each list entry at its own size).
     pub fn size_px(&self) -> Option<f32> {
-        self.primary().and_then(|e| e.size_px)
+        self.primary().and_then(FontEntry::size_px_96)
+    }
+
+    /// This list re-resolved at `dpi`: every point size becomes the matching
+    /// pixel size, explicit pixel sizes stay put. Backends that know their
+    /// display DPI call this before loading, so a `:size=` entry renders at the
+    /// same physical size as an Xft client would.
+    pub fn at_dpi(&self, dpi: f32) -> Self {
+        Self {
+            fonts: self.fonts.iter().map(|e| e.at_dpi(dpi)).collect(),
+        }
     }
 
     /// The fallback entries: everything after the primary.
@@ -114,6 +163,14 @@ pub struct Args {
     /// / bold-italic lists live in the config (foot's `fonts[1..3]`); the CLI, like
     /// foot's, sets only the regular list.
     pub font: FontSpec,
+    /// Bold-cell font list (foot's `font-bold`), or `None` to derive the style
+    /// from `font`. Set by `config/user.rs` or the runtime config file, never by
+    /// the CLI.
+    pub font_bold: Option<FontSpec>,
+    /// Italic-cell font list (foot's `font-italic`), or `None` to derive.
+    pub font_italic: Option<FontSpec>,
+    /// Bold-italic-cell font list (foot's `font-bold-italic`), or `None`.
+    pub font_bold_italic: Option<FontSpec>,
     /// Default text colour override (`--foreground`, 0xRRGGBB), or `None` to keep
     /// the configured/built-in default. Layered over the palette at startup.
     pub foreground: Option<u32>,
@@ -156,6 +213,9 @@ impl Default for Args {
             app_id: None,
             size: InitialSize::Pixels(w, h),
             font: cfg.font.map(config_font_list).unwrap_or_default(),
+            font_bold: cfg.font_bold.map(config_font_list),
+            font_italic: cfg.font_italic.map(config_font_list),
+            font_bold_italic: cfg.font_bold_italic.map(config_font_list),
             // `None`: keep the palette's configured/built-in default; `--foreground`
             // / `--background` layer a per-invocation override on top.
             foreground: None,
@@ -179,9 +239,10 @@ the primary lacks. Each entry is a family name
 and/or size, e.g. 'DejaVu Sans Mono:size=14',
 'DejaVu Sans Mono-14', ':pixelsize=20', or a
 path to a .ttf/.otf/.ttc file. 'size' is points
-(96dpi); 'pixelsize' is px; the cell follows
+(resolved at the X11 display DPI, 96dpi on
+Wayland); 'pixelsize' is px; the cell follows
 the primary entry's size and every other entry
-renders at its own (default 8pt). A comma
+renders at its own (default 24px). A comma
 always separates entries (a bare number is a
 family name), and an unescaped '-' starts the
 size ('\\-' keeps a literal dash in a family
@@ -263,7 +324,7 @@ fn flag_switch(
 /// A flag given more than once takes its last value.
 #[must_use]
 pub fn parser_new() -> ArgumentParser<Args> {
-    let mut parser = ArgumentParser::new("st-rs");
+    let mut parser = ArgumentParser::new("hypothesis");
     parser.descr_set(env!("CARGO_PKG_DESCRIPTION"));
     let window = parser.group_add("Window", "");
     let appearance = parser.group_add("Appearance", "");
@@ -455,7 +516,7 @@ pub fn parser_new() -> ArgumentParser<Args> {
         "Print version information and exit",
         Params::Count(0),
         |_, _| {
-            println!("st-rs {}", env!("CARGO_PKG_VERSION"));
+            println!("hypothesis {}", env!("CARGO_PKG_VERSION"));
             Ok(Step::Exit)
         },
     ));
@@ -535,7 +596,7 @@ pub fn parse_font_list(specs: &[&str]) -> Result<FontSpec, String> {
 /// entry, or `value_to_fonts` returning NULL for a blank value, fails the key).
 pub fn config_font_list(specs: &[&str]) -> FontSpec {
     let die = |what: String| -> ! {
-        eprintln!("st-rs: invalid font specification '{what}' in config");
+        eprintln!("hypothesis: invalid font specification '{what}' in config");
         std::process::exit(1);
     };
     match parse_font_list(specs) {
@@ -549,9 +610,9 @@ pub fn config_font_list(specs: &[&str]) -> FontSpec {
 /// `FcNameParse` (which foot's `config_font_parse` calls):
 /// `family[-size][:attr[=value]...]`. The leading segment up to the first
 /// unescaped `-`/`:` is always the family (even one containing `=`) - or a path
-/// to a font file, an ST/RS extension - and a `-` always starts the point-size
-/// list (see [`split_family_size`]). `size` is points (converted at 96 dpi),
-/// `pixelsize`
+/// to a font file, an Hypothesis extension - and a `-` always starts the point-size
+/// list (see [`split_family_size`]). `size` is points (resolved at the display
+/// DPI by [`FontSpec::at_dpi`]), `pixelsize`
 /// device pixels; `weight`/`slant`/`style` set the entry's explicit emphasis,
 /// as does a valueless constant segment (`:bold`, `:italic`). Other fontconfig
 /// attributes parse but are unused (port.rst: font-attrs-unused). An unknown
@@ -563,7 +624,6 @@ pub fn config_font_list(specs: &[&str]) -> FontSpec {
 /// family rather than acting as separators - a family name containing one of
 /// those then resolves to the right font.
 fn parse_font_segment(s: &str) -> Result<FontEntry, ()> {
-    const PT_TO_PX: f32 = 96.0 / 72.0;
     let mut spec = FontEntry::default();
     // Track point and pixel sizes separately: foot resolves `use_px_size =
     // px_size > 0`, so a pixelsize always wins over a size regardless of order,
@@ -643,9 +703,12 @@ fn parse_font_segment(s: &str) -> Result<FontEntry, ()> {
     }
     // Sizes must also be finite: `:size=inf` passes `> 0.0` (NaN already fails it)
     // and overflows the cell-box arithmetic. The pt->px multiply can itself reach
-    // `+inf`, so filter after it.
+    // `+inf`, so filter after it. The two units are kept apart so the X11 backend
+    // can resolve the point size at `Xft.dpi`; `FontSpec::size_px` applies the
+    // 96 dpi base for callers that do not know a DPI.
     let positive = |v: Option<f32>| v.filter(|v| v.is_finite() && *v > 0.0);
-    spec.size_px = positive(px).or_else(|| positive(pt.map(|p| p * PT_TO_PX)));
+    spec.size_px = positive(px);
+    spec.size_pt = positive(pt);
     Ok(spec)
 }
 
@@ -835,7 +898,7 @@ fn parse_number_strict(s: &str) -> Result<f32, ()> {
 /// dropped when non-positive or not numeric: `Fira-Code` is family "Fira" with
 /// no size, exactly as `FcNameParse` (write `Fira\-Code` for a literal dash).
 /// A bare number has no dash and so is a family *name*, not a size. Segments
-/// that are font-file paths (an ST/RS extension; foot has none) never split:
+/// that are font-file paths (an Hypothesis extension; foot has none) never split:
 /// one containing `/`, or a slash-less relative path named by its font
 /// extension (`my-font.ttf`).
 fn split_family_size(part: &str) -> (&str, Option<f32>) {
@@ -886,7 +949,7 @@ fn split_unescaped(s: &str, delim: u8) -> Vec<&str> {
 /// Strip fontconfig name escaping from a resolved family: a backslash makes the
 /// next character literal (`\:` -> `:`, `\-` -> `-`, `\\` -> `\`), and a trailing
 /// backslash is dropped. foot never reaches this code - it hands the raw pattern
-/// to `FcNameParse`, which un-escapes - so ST/RS does it here to load the same
+/// to `FcNameParse`, which un-escapes - so Hypothesis does it here to load the same
 /// font foot would for a family name containing `\ - :`. A comma is not
 /// escapable: foot's `strtok` split consumes every comma before the family is
 /// parsed, so a `\,` cannot reach a family name (see [`parse_font`]).

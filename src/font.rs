@@ -1,6 +1,6 @@
 //! Monospace font loading and glyph rasterization, via `swash`.
 //!
-//! ST/RS replaces foot's fcft+pixman with `swash` (pure Rust). This module
+//! Hypothesis replaces foot's fcft+pixman with `swash` (pure Rust). This module
 //! loads a monospace family in four faces (regular/bold/italic/bold-italic,
 //! like foot's `term->fonts[4]`), derives the fixed cell metrics, and
 //! rasterizes glyphs to alpha-coverage bitmaps which `render.rs` blits.
@@ -119,10 +119,12 @@ fn face_index(bold: bool, italic: bool) -> usize {
 }
 
 /// Default size of a font-list entry that carries no `:size`/`:pixelsize`:
-/// foot's 8pt (`config_font_parse` defaults `pt_size` to 8.0), at 96 dpi.
-/// Applies to the primary (foot's default font is `monospace` at this size,
-/// config.c) and to every fallback entry alike.
-pub const DEFAULT_ENTRY_PX: f32 = 8.0 * 96.0 / 72.0;
+/// 24 device pixels, matching suckless st's default `font` setting
+/// (`"Liberation Mono:pixelsize=24"`). Unlike a point size, this does not
+/// scale with the display DPI - st's `pixelsize` is in device pixels too.
+/// Applies to the primary and to every fallback entry alike; an explicit
+/// `:size` / `:pixelsize` (or the runtime `font-size`) overrides it.
+pub const DEFAULT_ENTRY_PX: f32 = 24.0;
 
 /// A pattern's requested emphasis, per axis: `Some` when the pattern carries the
 /// axis - an entry's explicit `:weight=`/`:slant=`, or the synthetic
@@ -313,7 +315,7 @@ pub fn pt_to_px(pt: f32, scale: f32) -> i32 {
 
 /// One fallback font in a style's chain: its file plus face index, with the
 /// loaded face filled in on first use. foot keeps the `FcPattern` and
-/// instantiates the font lazily (fcft.c); ST/RS keeps the resolved `(path,
+/// instantiates the font lazily (fcft.c); Hypothesis keeps the resolved `(path,
 /// index)` and loads the `Face` on demand the same way - a sorted chain can hold
 /// dozens of fonts, so loading them all up front would be wasteful.
 ///
@@ -370,7 +372,7 @@ impl FallbackEntry {
     /// put to an entry ([`FallbackChain::face_for_char`] asks after a code
     /// point, [`cluster_face`] after a whole cluster). fcft answers it from the
     /// charset on the pattern and instantiates only a candidate that passed;
-    /// the coverage set is ST/RS's stand-in, read off the face on the first ask
+    /// the coverage set is Hypothesis's stand-in, read off the face on the first ask
     /// and kept, so a candidate is opened at most once per session however
     /// many distinct misses, from whichever style chains, walk past it.
     fn covers(&mut self, wanted: impl FnOnce(&Coverage) -> bool) -> bool {
@@ -413,7 +415,7 @@ fn share_coverage(chains: &mut [FallbackChain; 4]) {
 /// fcft's `struct fallback::charset`, the `FcCharSet` its searches test with
 /// `FcCharSetHasChar` before ever instantiating a candidate. fontconfig hands
 /// fcft that set on the sorted pattern for free; the fontconfig crate exposes no
-/// charset read, and the non-fontconfig build has no pattern at all, so ST/RS
+/// charset read, and the non-fontconfig build has no pattern at all, so Hypothesis
 /// reads the set off the face's own `cmap` instead, once per file, the first
 /// time a search asks any entry naming it (port.rst: fallback-coverage-cmap).
 ///
@@ -744,7 +746,7 @@ pub struct Font {
     /// The entries are refcounted so a lookup can hand one back without holding
     /// the lock while the renderer blits from it. fcft hands out a bare
     /// `const struct fcft_glyph *` instead, which is sound there because its
-    /// entries are freed only by `fcft_destroy`; ST/RS's caches are bounded and
+    /// entries are freed only by `fcft_destroy`; Hypothesis's caches are bounded and
     /// clear themselves (see [`Font::glyph`]), so the same guarantee is carried
     /// by the handle rather than by never freeing.
     cache: RwLock<GlyphCache>,
@@ -924,20 +926,66 @@ impl Font {
     /// and its remaining entries are the regular fallbacks. An empty list - or a
     /// primary name/path that can't be resolved - falls back to the system default
     /// monospace ([`load_default_family`]). The bold / italic / bold-italic lists
-    /// come from the config (see [`style_lists`]).
+    /// come from the config (see [`style_lists`]). This variant reads the
+    /// compile-time config directly and is what the font tests use; the
+    /// backends call [`Font::load_with`].
+    #[allow(dead_code)]
     pub fn load(spec: &FontSpec, px: f32) -> Result<Self, String> {
+        Self::load_impl(spec, [None; 3], px, 96.0)
+    }
+
+    /// Load the regular list plus explicit bold / italic / bold-italic lists.
+    /// `styled` entries are the configured style primaries; `None` entries derive
+    /// the style from `spec`, exactly as foot's `fonts[i] else fonts[0]`. The
+    /// backends pass the lists resolved from `Args` (compile-time config plus the
+    /// runtime config file); the bare [`Font::load`] reads the compile-time
+    /// config directly, which is what the font tests want.
+    pub fn load_with(
+        spec: &FontSpec,
+        styled: [Option<&FontSpec>; 3],
+        px: f32,
+    ) -> Result<Self, String> {
+        Self::load_impl(spec, styled, px, 96.0)
+    }
+
+    /// Load at a display DPI, as the X11 backend does to match Xft: every point
+    /// size in the lists resolves at `dpi`, while explicit pixel sizes stay put.
+    /// Returns the font and the primary pixel size it loaded at, which is the
+    /// window's zoom baseline.
+    pub fn load_at_dpi(
+        spec: &FontSpec,
+        styled: [Option<&FontSpec>; 3],
+        dpi: f32,
+    ) -> Result<(Self, f32), String> {
+        let spec = spec.at_dpi(dpi);
+        let styled = styled.map(|spec| spec.map(|spec| spec.at_dpi(dpi)));
+        let px = spec.size_px().unwrap_or(DEFAULT_ENTRY_PX).max(1.0);
+        Ok((
+            Self::load_impl(&spec, styled.each_ref().map(Option::as_ref), px, dpi)?,
+            px,
+        ))
+    }
+
+    /// [`Font::load`] with the styled lists and the DPI their point sizes resolve
+    /// at.
+    fn load_impl(
+        spec: &FontSpec,
+        styled: [Option<&FontSpec>; 3],
+        px: f32,
+        dpi: f32,
+    ) -> Result<Self, String> {
         // Parse the config's styled lists before any font loads: a blank or
         // malformed `font-*` exits, and foot fails config load before it
         // touches a font, so the error must neither trail font warnings nor
         // hide behind a font that fails to load.
-        let lists = style_lists(spec);
+        let lists = style_lists(spec, styled, dpi);
         let family = match spec.primary() {
             Some(entry) if entry.family.is_some() => {
                 if let Some(family) = load_family(entry) {
                     family
                 } else {
                     let name = entry.family.as_deref().unwrap_or_default();
-                    eprintln!("st-rs: font '{name}' not found, falling back to default");
+                    eprintln!("hypothesis: font '{name}' not found, falling back to default");
                     load_default_family()?
                 }
             }
@@ -955,7 +1003,7 @@ impl Font {
         if !check_if_font_is_monospaced(regular_face) {
             let name = family_name(&face_ref(regular_face)).unwrap_or_default();
             eprintln!(
-                "st-rs: {name}: font does not appear to be monospace; check your font configuration"
+                "hypothesis: {name}: font does not appear to be monospace; check your font configuration"
             );
         }
         let mut styles = style_loads(lists, family);
@@ -1093,7 +1141,7 @@ impl Font {
     /// outputs come from `FcCharSetHasChar(primary->charset, ..)` inside fcft
     /// (fcft.c) - `primary` is the front of the regular font's fallback list,
     /// and that charset is fontconfig's `FC_CHARSET` (fcft.c), not a
-    /// live FreeType cmap. ST/RS instead probes the FreeType cmap of the regular
+    /// live FreeType cmap. Hypothesis instead probes the FreeType cmap of the regular
     /// primary *only* - not the fallback chain, not the bold/italic faces. The
     /// terminal's combining-mark pre-composition decision (the font-aware
     /// `terminal::precompose::PrecomposeCoverage::use_precomposed`) consults it to
@@ -1444,7 +1492,7 @@ fn compute_metrics(
     // negates because FreeType's descender is negative; swash reports it
     // positive-down, so there is no minus here. `term_set_fonts`,
     // `term_font_baseline` and `draw_beam_cursor` all take them as they come,
-    // and ST-RS keeps them for the beam cursor and the `line-height` baseline.
+    // and Hypothesis keeps them for the beam cursor and the `line-height` baseline.
     let CellBox {
         ascent,
         descent,
@@ -1726,8 +1774,8 @@ impl StyleLoad {
     /// The style primary's size offset from `primary_px`, the regular primary's
     /// logical size (the caller passes the logical size at load, scale 1). The
     /// regular slot and every derived style (which shares the regular list) sit
-    /// at 0; a custom `font-*` primary carries its own size - foot's 8pt default
-    /// when unsized (`config_font_parse`).
+    /// at 0; a custom `font-*` primary carries its own size - the default 24px
+    /// when unsized ([`DEFAULT_ENTRY_PX`]).
     fn px_offset(&self, primary_px: f32) -> f32 {
         if self.slot == 0 || self.derived {
             0.0
@@ -1751,7 +1799,7 @@ impl StyleLoad {
     /// *configured* primary name, exactly the string foot sorts (`names_bold[0]`
     /// etc. - fcft `FcFontSort`s the raw name, not the resolved family). A
     /// family-less entry sorts a family-less pattern (`None`), an unset list
-    /// sorts foot's default "monospace", and only a font-file path (an ST/RS
+    /// sorts foot's default "monospace", and only a font-file path (an Hypothesis
     /// extension foot has no equivalent of) falls back to the family of the
     /// face that path loaded. A derived style shares the regular list and is
     /// seeded through the regular record ([`sort_seeds`]). Only the fontconfig
@@ -1776,22 +1824,33 @@ impl StyleLoad {
 /// (foot's `fonts[i].count > 0 ? fonts[i] : fonts[0]`). Pure config parsing,
 /// no font is touched: a blank custom value exits, as foot fails config load
 /// on one (`config_font_list`).
-fn style_lists(regular: &FontSpec) -> [(FontSpec, bool); 4] {
+fn style_lists(
+    regular: &FontSpec,
+    styled: [Option<&FontSpec>; 3],
+    dpi: f32,
+) -> [(FontSpec, bool); 4] {
     let cfg = crate::defaults::resolve();
-    let styled = |list: Option<&[&str]>| {
-        list.map_or_else(
-            // Key absent: derived from the regular list.
-            || (regular.clone(), true),
-            // A custom font-<style>, used verbatim.
-            |specs| (crate::args::config_font_list(specs), false),
+    // A configured-but-unpassed style (the `Font::load` path, which sees only
+    // the compile-time config) still comes from `config/user.rs`; a passed one
+    // wins, since it already folds that override in (see `Args::default` and the
+    // runtime config file).
+    let configured = [cfg.font_bold, cfg.font_italic, cfg.font_bold_italic];
+    let pick = |slot: usize| {
+        styled[slot - 1].map_or_else(
+            || {
+                configured[slot - 1].map_or_else(
+                    // Key absent: derived from the regular list.
+                    || (regular.clone(), true),
+                    |specs| (crate::args::config_font_list(specs).at_dpi(dpi), false),
+                )
+            },
+            // A custom font-<style>, used verbatim - with its point sizes
+            // resolved at the same DPI as the regular list, so a custom
+            // `font-bold:size=14` is not left smaller than `font:size=14`.
+            |spec| (spec.clone().at_dpi(dpi), false),
         )
     };
-    [
-        (regular.clone(), false),
-        styled(cfg.font_bold),
-        styled(cfg.font_italic),
-        styled(cfg.font_bold_italic),
-    ]
+    [(regular.clone(), false), pick(1), pick(2), pick(3)]
 }
 
 /// The four style loads for a font: each style's list ([`style_lists`])
@@ -1911,7 +1970,7 @@ fn build_fallback_chains(styles: &[StyleLoad; 4], primary_px: f32) -> [FallbackC
                 },
             );
             if let Some(src) = src {
-                let offset = entry.size_px.unwrap_or(DEFAULT_ENTRY_PX) - primary_px;
+                let offset = entry.size_px_96().unwrap_or(DEFAULT_ENTRY_PX) - primary_px;
                 entries.push(FallbackEntry::new(src, req, offset));
             }
         }
@@ -2237,7 +2296,7 @@ fn is_monospace(font: &FontRef) -> bool {
 /// main): the advances of `a i l M W` must all be one width, glyphs the face
 /// lacks are skipped, and a mismatch only warns - the load proceeds. foot
 /// probes a throwaway 8pt fcft instance and compares its integer (hinted)
-/// advances; ST/RS probes the already-loaded face at the same default size,
+/// advances; Hypothesis probes the already-loaded face at the default size,
 /// rounding the unhinted advances to whole px as the cell width does.
 fn check_if_font_is_monospaced(face: &Face) -> bool {
     let font = face_ref(face);
@@ -2349,7 +2408,7 @@ fn resolve_sources(
 /// back to deriving from the regular font (list and all, with a warning), so
 /// the custom list's size and attributes never apply to a face it did not
 /// supply. foot cannot reach this state - fontconfig always matches a name -
-/// it is the error path of ST/RS's font-file and directory-scan extensions.
+/// it is the error path of Hypothesis's font-file and directory-scan extensions.
 fn apply_face_overrides(styles: &mut [StyleLoad; 4]) {
     // Prefer the regular slot, falling back to the first styled slot the name
     // matched: `flatten().next()` walks slots 0,1,2,3 in order, so a bare family
@@ -2383,7 +2442,7 @@ fn apply_face_overrides(styles: &mut [StyleLoad; 4]) {
                 .primary()
                 .and_then(|e| e.family.as_deref())
                 .unwrap_or_default();
-            eprintln!("st-rs: font '{name}' not found, deriving from the regular font");
+            eprintln!("hypothesis: font '{name}' not found, deriving from the regular font");
             style.list = regular.list.clone();
             style.derived = true;
         }
@@ -2836,7 +2895,7 @@ fn rasterize_gid(
     // Rasterize to an 8-bit alpha (grayscale) coverage mask. foot can instead
     // produce per-channel LCD subpixel coverage (`get_font_subpixel`, render.c)
     // when the background is opaque and the output advertises a subpixel layout;
-    // ST/RS's CPU blitter has a single alpha channel, so it is grayscale-only.
+    // Hypothesis's CPU blitter has a single alpha channel, so it is grayscale-only.
     // port.rst: subpixel-rendering.
     render.format(Format::Alpha);
     // Synthetic bold/oblique. fcft applies these to outline glyphs alone
@@ -2923,7 +2982,7 @@ enum Presentation {
 /// `Emoji_Presentation` property picks the presentation. fcft's other two modes
 /// force every emoji one way, and are reachable only through
 /// `fcft_set_emoji_presentation`, which foot never calls - so, as with the other
-/// fcft options foot leaves alone, ST/RS carries only the default.
+/// fcft options foot leaves alone, Hypothesis carries only the default.
 fn forced_presentation(ch: char) -> Option<Presentation> {
     let flags = emoji_data::lookup(ch as u32)?;
     if flags & emoji_data::flag::COMPONENT != 0 {
@@ -3020,7 +3079,7 @@ impl ClusterDemand {
     /// [`FaceSource::emoji_lang`]; a candidate with no langset counts as *not* an
     /// emoji font, fcft folding the null case into its `has_lang_emoji` where its
     /// single-code-point search instead leaves such a font eligible (see
-    /// [`FallbackChain::face_for_char`]). In ST/RS the null case is rare: a
+    /// [`FallbackChain::face_for_char`]). In Hypothesis the null case is rare: a
     /// fontconfig pattern that carried no `FC_LANG` (fcft's own null langset),
     /// or a file that failed classification outright - a source located by path
     /// or directory scan derives the flag by fontconfig's own rule instead
@@ -3041,7 +3100,7 @@ impl ClusterDemand {
 ///    single-glyph path resolves it ([`FallbackChain::resolve`]), so a lone
 ///    char and the same char as a
 ///    cluster base agree. fcft has no such tier - its miss falls straight to
-///    the primary - but ST/RS shapes the whole cluster with the one face picked
+///    the primary - but Hypothesis shapes the whole cluster with the one face picked
 ///    here, so the base (the spacing glyph the marks attach to) must come from
 ///    the font that would draw it standalone (e.g. CJK from a fallback).
 /// 3. The style primary, coverage regardless - fcft's `font_for_grapheme` tail
@@ -3123,7 +3182,7 @@ fn cluster_face(chain: &mut FallbackChain, chars: &[char]) -> Resolved {
 /// script (not Common/Inherited/Unknown) sets the run's script. Combining marks
 /// (Inherited) and joiners/selectors (Common) are skipped, so a base character
 /// drives the script. With no strong code point, fall back to Latin (swash's own
-/// default). foot leaves this to HarfBuzz; ST/RS used to hardcode Latin, which
+/// default). foot leaves this to HarfBuzz; Hypothesis used to hardcode Latin, which
 /// mis-shapes Arabic/Indic/etc. clusters.
 fn guess_script(chars: &[char]) -> Script {
     chars

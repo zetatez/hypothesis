@@ -369,7 +369,7 @@ impl Terminal {
         self.dcs_unhook();
     }
 
-    // APC dispatch lives in `kitty_gfx.rs`: the only APC form ST/RS answers is
+    // APC dispatch lives in `kitty_gfx.rs`: the only APC form Hypothesis answers is
     // kitty's `ESC _ G ... ESC \`, whose payload is collected here the way an
     // OSC payload is (`vt.apc`), then handed over at the terminator.
     fn action_apc_start(&mut self) {
@@ -816,9 +816,9 @@ impl Terminal {
             // U+FFFD with dedicated tests). foot diverges on both cases:
             // it decodes overlong forms ("We don't try to detect") and
             // drops surrogates silently (action_utf8_33 does `return;` with
-            // no output), whereas st-rs emits U+FFFD for both. This is a
+            // no output), whereas hypothesis emits U+FFFD for both. This is a
             // deliberate divergence (port.rst: overlong-utf8). (Unlike the
-            // W3 algorithm's one-U+FFFD-per-subpart rule, ST/RS emits a
+            // W3 algorithm's one-U+FFFD-per-subpart rule, Hypothesis emits a
             // single U+FFFD per rejected sequence.)
             if wc < 0x800 || (0xd800..=0xdfff).contains(&wc) {
                 self.action_utf8_print(0xfffd);
@@ -881,7 +881,25 @@ impl Terminal {
     pub fn feed(&mut self, data: &[u8]) {
         debug_assert!(!self.resizing_interactively());
         let mut state = self.vt.state;
-        for &byte in data {
+        let mut index = 0;
+        while index < data.len() {
+            // Ground printable ASCII is the hot path: a run of it prints byte
+            // after byte with no state change, so take the whole run rather
+            // than look the dispatch table up once per byte. Every byte still
+            // goes through `action_print`, in order, exactly as it would one at
+            // a time; only the state dispatch between them is skipped.
+            if state == State::Ground && matches!(data[index], 0x20..=0x7e) {
+                let run = data[index..]
+                    .iter()
+                    .take_while(|byte| matches!(**byte, 0x20..=0x7e))
+                    .count();
+                for &byte in &data[index..index + run] {
+                    self.action_print(byte);
+                }
+                index += run;
+                continue;
+            }
+            let byte = data[index];
             state = match state {
                 State::Ground => self.state_ground(byte),
                 State::Escape => self.state_escape(byte),
@@ -905,6 +923,7 @@ impl Terminal {
                 State::Utf8_43 => self.state_utf8_43(byte),
             };
             self.vt.state = state;
+            index += 1;
         }
     }
 }
