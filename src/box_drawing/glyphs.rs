@@ -2654,6 +2654,7 @@ pub fn glyph(wc: u32, metrics: CellMetrics, scale: f32) -> Glyph {
     draw_glyph(&mut buf, wc);
 
     Glyph {
+        id: crate::font::Glyph::next_id(),
         left: -metrics.font_x_ofs,
         top: metrics.baseline,
         width: width as u32,

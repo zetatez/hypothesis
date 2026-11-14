@@ -1189,6 +1189,18 @@ impl Gfx {
     }
 }
 
+impl Gfx {
+    /// Whether the visible screen has any image to composite. The GPU text
+    /// renderer does not draw graphics yet, so the backend keeps the CPU path
+    /// for frames that do; a frame without images stays on the GPU.
+    #[must_use]
+    pub fn has_visible(&self, alt_screen: bool) -> bool {
+        let screen = Screen::of(alt_screen);
+        self.placements.iter().any(|p| p.screen == screen)
+            || self.virtuals.iter().any(|v| v.screen == screen)
+    }
+}
+
 /// Bytes to send back to the application, drained by the terminal after each APC.
 impl Gfx {
     /// Take the reply bytes accumulated by `a=q`/`a=d`.
@@ -1276,6 +1288,13 @@ impl super::Terminal {
 
     /// Composite this screen's placements over a composed frame, after the
     /// cells painted. `buf` is the frame's ARGB8888 pixels.
+    /// Whether a kitty placement (or placeholder prototype) is visible on the
+    /// current screen. The GPU backend falls back to the CPU compositor for such
+    /// a frame.
+    pub fn gfx_visible(&self) -> bool {
+        self.gfx.has_visible(self.alt_screen)
+    }
+
     pub(crate) fn draw_graphics(
         &mut self,
         buf: &mut [u8],

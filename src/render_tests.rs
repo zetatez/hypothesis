@@ -2538,6 +2538,7 @@ fn curl_columns(run: i32, offset: i32, t: i32) -> Vec<Vec<i32>> {
 /// pen geometry - where a run's ink lands, rather than what it is made of.
 fn ink(left: i32, width: u32, advance: i32) -> Glyph {
     Glyph {
+        id: crate::font::Glyph::next_id(),
         left,
         top: 1,
         width,
@@ -2554,6 +2555,7 @@ fn ink(left: i32, width: u32, advance: i32) -> Glyph {
 #[test]
 fn colour_glyph_composites_in_channel_order() {
     let glyph = Glyph {
+        id: crate::font::Glyph::next_id(),
         left: 0,
         top: 1,
         width: 1,
@@ -2573,6 +2575,7 @@ fn colour_glyph_composites_in_channel_order() {
 #[test]
 fn blink_off_phase_hides_colour_glyphs() {
     let glyph = Glyph {
+        id: crate::font::Glyph::next_id(),
         left: 0,
         top: 1,
         width: 1,
@@ -2598,6 +2601,7 @@ fn blink_off_phase_hides_colour_glyphs() {
 #[test]
 fn glyph_skips_fully_transparent_pixels() {
     let glyph = Glyph {
+        id: crate::font::Glyph::next_id(),
         left: 0,
         top: 1,
         width: 2,
@@ -2616,6 +2620,7 @@ fn glyph_skips_fully_transparent_pixels() {
 #[test]
 fn glyph_clips_at_the_cell_left_edge() {
     let glyph = Glyph {
+        id: crate::font::Glyph::next_id(),
         left: -1, // one pixel of the glyph sits left of the cell
         top: 1,
         width: 2,
@@ -2666,6 +2671,7 @@ fn glyph_run_width_is_the_cluster_maximum() {
 #[test]
 fn letter_offset_cannot_push_a_fitting_glyph_into_the_neighbour() {
     let glyph = Glyph {
+        id: crate::font::Glyph::next_id(),
         left: 0,
         top: 1,
         width: 2,
@@ -2861,6 +2867,7 @@ fn bold_cell_underlines_with_the_bold_face() {
 fn mono_glyph_is_tinted_in_channel_order() {
     // 1x1 fully-covered mono glyph sitting on the baseline at the cell origin.
     let glyph = Glyph {
+        id: crate::font::Glyph::next_id(),
         left: 0,
         top: 1,
         width: 1,
@@ -3354,6 +3361,7 @@ fn underline_is_clamped_into_the_cell() {
 fn last_column_glyph_is_clipped_at_the_grid_edge() {
     // A 2px glyph in a 1px cell: it wants to bleed one pixel to the right.
     let glyph = Glyph {
+        id: crate::font::Glyph::next_id(),
         left: 0,
         top: 1,
         width: 2,

@@ -679,6 +679,34 @@ Hypothesis:
 Rendering / render threads
 ==========================
 
+``gpu-renderer``
+----------------
+
+foot has no GPU path; its frame is pixman over a shared memory buffer. Hypothesis
+keeps that renderer and adds an optional EGL + OpenGL ES one on X11. The GPU
+context is created with ``khronos-egl`` (loaded at runtime) over the existing XCB
+connection, and all GL calls go through ``glow``; no build or link dependency on
+X11/Wayland GL is introduced. A failed context leaves the CPU renderer in place,
+and ``HYPOTHESIS_GPU=0`` selects it explicitly.
+
+Both renderers share the cell rules rather than reimplementing them: the row loop
+paints through the ``RowPainter`` trait, whose CPU implementation is the original
+``Surface`` and whose GPU implementation emits instanced quads. Solid fills,
+decorations and the hollow cursor use the trait's shared geometry, so only the
+primitive differs. The GPU path repaints the whole viewport each frame
+(``render_full_to``) because there is no back buffer to reuse across a swap; the
+per-cell browsing cost is small relative to presentation.
+
+Glyph rasterizations carry a stable ``Glyph::id``. The GPU keeps one RGBA atlas
+keyed by that id, so a cached glyph is uploaded once and reused across frames.
+The atlas is shelf-packed; if it fills mid-frame the queued instances are drawn
+first and the atlas restarts, which preserves paint order.
+
+Deliberate limits: Wayland stays on the CPU renderer (``wayland-backend`` does
+not expose its raw ``wl_display*``); kitty graphics are still composited by the
+CPU path, and a frame with a visible placement uses that path wholesale. Both are
+contained fallbacks, not separate renderers.
+
 ``glyph-cache-bounded``
 -----------------------
 

@@ -89,13 +89,25 @@ pub fn fill_rect(pixels: &mut [[u8; 4]], width: i32, r: BoxI, px: [u8; 4]) {
 /// the tint, and both blend in non-linear sRGB (foot's `gamma_correct` defaults
 /// off), so reusing foot's defaults reproduces its flash exactly.
 pub fn flash_overlay(buf: &mut [u8]) {
-    // foot's config.c [colors-dark] defaults (kept when `config/user.rs` leaves
-    // `flash_color`/`flash_alpha` `None`): flash = 0x7f_7f_00, flash_alpha = 0x7fff.
-    // foot stores the alpha as 16-bit and composites it at full precision (the
-    // `render_overlay` single-pixel buffer); Hypothesis blends in software with 8-bit
-    // coverage, so scale 16->8 by rounding, `round(a * 255 / 0xffff)`. A plain
-    // `>> 8` would floor any alpha below 0x0100 to 0, silently dropping a faint
-    // configured flash that foot would still show (0x7fff still maps to 0x7f).
+    let (color, alpha) = flash_color_alpha();
+    let (r, g, b) = ((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+    let alpha = u32::from(alpha);
+    for px in buf.as_chunks_mut::<4>().0 {
+        px[0] = blend(px[0] as u32, b, alpha) as u8;
+        px[1] = blend(px[1] as u32, g, alpha) as u8;
+        px[2] = blend(px[2] as u32, r, alpha) as u8;
+    }
+}
+
+/// The flash tint and its 8-bit coverage, shared by the CPU overlay above and the
+/// GPU quad. foot's config.c [colors-dark] defaults apply when `config/user.rs`
+/// leaves `flash_color`/`flash_alpha` `None`: flash = `0x7f_7f_00`, `flash_alpha` =
+/// 0x7fff. foot stores the alpha as 16-bit and composites it at full precision;
+/// Hypothesis blends with 8-bit coverage, so scale 16->8 by rounding,
+/// `round(a * 255 / 0xffff)`. A plain `>> 8` would floor any alpha below 0x0100
+/// to 0, silently dropping a faint configured flash that foot would still show
+/// (0x7fff still maps to 0x7f).
+pub fn flash_color_alpha() -> (u32, u8) {
     const COLOR: u32 = match crate::defaults::resolve().flash_color {
         Some(c) => c,
         None => 0x7f_7f_00,
@@ -104,10 +116,5 @@ pub fn flash_overlay(buf: &mut [u8]) {
         Some(a) => (a as u32 * 255 + 0x7fff) / 0xffff,
         None => 0x7f,
     };
-    let (r, g, b) = ((COLOR >> 16) & 0xff, (COLOR >> 8) & 0xff, COLOR & 0xff);
-    for px in buf.as_chunks_mut::<4>().0 {
-        px[0] = blend(px[0] as u32, b, ALPHA) as u8;
-        px[1] = blend(px[1] as u32, g, ALPHA) as u8;
-        px[2] = blend(px[2] as u32, r, ALPHA) as u8;
-    }
+    (COLOR, ALPHA as u8)
 }

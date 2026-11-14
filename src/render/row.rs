@@ -1,16 +1,16 @@
 //! The frame loop: pick the rows to paint, then paint each one.
 
 use super::{
-    CellPaint, PaintColors, Painted, PaintedCells, Palette, RenderScratch, Stop, Surface,
-    URL_STYLE, WholeRow, Workers, beam_cursor_thickness, cursor_col_on, cursor_colors_for_cell,
-    glyph_char, glyph_run_width, hollow_thickness, mark_reached, reached_into, shown_cursor,
-    spare_run, underline_cursor_override,
+    CellPaint, PaintColors, Painted, PaintedCells, PaintedRow, Palette, RenderScratch, RowPainter,
+    Stop, Surface, URL_STYLE, WholeRow, Workers, beam_cursor_thickness, cursor_col_on,
+    cursor_colors_for_cell, glyph_char, glyph_run_width, hollow_thickness, mark_reached,
+    reached_into, shown_cursor, spare_run, underline_cursor_override,
 };
 use crate::font::{CellMetrics, Font, Glyph, GlyphView};
 use crate::region::BoxI;
 use crate::render::workers::RowJob;
 use crate::terminal::{
-    CELL_SPACER, Composed, Coord, CursorStyle, Terminal, UnderlineStyle, is_placeholder,
+    CELL_SPACER, Composed, Coord, CursorStyle, Row, Terminal, UnderlineStyle, is_placeholder,
 };
 
 /// Render the grid into `buf` (`width * height * 4` bytes). `blink_on` is the
@@ -166,6 +166,81 @@ pub fn render(
     painted_blink | spared_blink
 }
 
+/// Paint the whole viewport into an arbitrary [`RowPainter`], without the
+/// damage-reuse machinery: every row is visited and every cell is emitted. The
+/// GPU backend calls this because it owns no persistent framebuffer to spare a
+/// clean cell against; the browser of cells is cheap relative to a swap, and
+/// the same row paint keeps the two backends visually identical.
+///
+/// The caller must have sized `painted` (`PaintedCells::fit`) and must redraw
+/// the frame from its own clear before calling, since no cell is spared.
+#[allow(clippy::too_many_arguments)]
+pub fn render_full_to<P: RowPainter>(
+    term: &mut Terminal,
+    font: &Font,
+    painter: &mut P,
+    margin_x: i32,
+    margin_y: i32,
+    focused: bool,
+    blink_on: bool,
+    cursor_blink_on: bool,
+    scratch: &mut RenderScratch,
+    painted: &mut PaintedCells,
+    view: &mut GlyphView,
+) -> bool {
+    let cursor = shown_cursor(term);
+    let cursor_visible = focused && cursor_blink_on;
+    let rows = term.rows;
+    let cols = term.cols;
+    painted.observe(&term.colors, term.reverse_video);
+    // No record survives a full repaint: every cell is painted below.
+    painted.forget();
+    term.mark_all_dirty();
+    let ctx = FrameCtx {
+        palette: &term.colors,
+        composed: &term.composed,
+        font,
+        width: margin_x + cols * font.metrics.cell_width,
+        cols,
+        margin_x,
+        margin_y,
+        reverse_video: term.reverse_video,
+        cursor,
+        cursor_style: term.cursor_style,
+        cursor_visible,
+        focused,
+        blink_on,
+    };
+    let grid = &mut term.grid;
+    let RenderScratch { damage, screen_row } = scratch;
+    damage.clear();
+    screen_row.clear();
+    screen_row.resize(grid.rows.len(), NOT_ON_SCREEN);
+    for row in 0..rows {
+        screen_row[grid.row_identity(row)] = row;
+    }
+    let mut painted_blink = false;
+    for (id, &row_no) in screen_row.iter().enumerate() {
+        if row_no == NOT_ON_SCREEN {
+            continue;
+        }
+        let y = margin_y + row_no * font.metrics.cell_height;
+        let row = &mut grid.rows[id];
+        row.dirty = false;
+        painted_blink |= paint_row_with(
+            &ctx,
+            row_no,
+            row,
+            y,
+            &mut painted.rows[row_no as usize],
+            view,
+            damage,
+            painter,
+        );
+    }
+    painted_blink
+}
+
 /// The screen row of a row object the ring is not showing - a ring slot past the
 /// view. [`render`] skips those, as foot's view-walking row loop never sees them.
 pub const NOT_ON_SCREEN: i32 = -1;
@@ -235,11 +310,41 @@ pub(super) fn paint_row(
     view: &mut GlyphView,
     damage: &mut Vec<BoxI>,
 ) -> bool {
+    let RowJob {
+        row_no,
+        row,
+        band,
+        // The grid origin: the band and the y it starts at are cut together, so
+        // the paint takes the y rather than deriving it a second time.
+        y,
+        painted,
+        ctx: _,
+    } = job;
+    let metrics = ctx.font.metrics;
+    let mut surf = Surface::new(band, ctx.width, y, metrics.cell_height, metrics);
+    paint_row_with(ctx, row_no, row, y, painted, view, damage, &mut surf)
+}
+
+/// The row paint behind [`paint_row`], over any [`RowPainter`]: the CPU
+/// [`Surface`] on the fallback path, the GPU painter otherwise. Every draw goes
+/// through the trait, so both backends paint the same cells, in the same order,
+/// with the same bookkeeping.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_row_with<P: RowPainter>(
+    ctx: &FrameCtx<'_>,
+    row: i32,
+    grid_row: &mut Row,
+    y: i32,
+    painted: &mut PaintedRow,
+    view: &mut GlyphView,
+    damage: &mut Vec<BoxI>,
+    surf: &mut P,
+) -> bool {
     let FrameCtx {
         palette,
         composed,
         font,
-        width,
+        width: _,
         cols,
         margin_x,
         // The row's own y already carries it: `Frame::finish` adds it where it
@@ -255,25 +360,7 @@ pub(super) fn paint_row(
     let metrics = font.metrics;
     let cw = metrics.cell_width;
     let ch = metrics.cell_height;
-    // The row object, whose clean/confined bits the paint loop writes in place,
-    // and the scanlines it paints into. foot resolves the row pointer once in
-    // `render_row` too, not per cell.
-    let RowJob {
-        row_no: row,
-        row: grid_row,
-        band,
-        // The grid origin: the band and the y it starts at are cut together, so
-        // the paint takes the y rather than deriving it a second time. foot
-        // offsets every cell by the window margins (render.c `render_cell` adds
-        // `term->margins.left`/`top`), which are split evenly to centre the grid
-        // in a maximized/fullscreen window; threading the offset through the
-        // base `x`/`y` carries it into every derived damage rect, glyph blit and
-        // decoration below.
-        y,
-        painted,
-        // The frame state rode here with the row; the caller destructured it.
-        ctx: _,
-    } = job;
+    surf.begin_row(y, metrics);
     // A row whose entries were dropped has nothing to spare a cell against:
     // every dirty cell of it is painted, untested.
     let held = painted.held;
@@ -288,7 +375,6 @@ pub(super) fn paint_row(
     // reports the ones it spared itself (`PaintedCells::settle_rows`).
     let mut painted_blink = false;
     let cursor_col = cursor_col_on(cursor, row);
-    let mut surf = Surface::new(band, width, y, ch, metrics);
     // Coalesce consecutive painted cells in this row into one damage rect:
     // the run currently open, if any. A clean cell breaks it and the row's
     // end closes it; both hand it to `damage` as it stands.

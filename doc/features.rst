@@ -449,11 +449,15 @@ own xkb keymap.
    * - X11 backend
      - |tick|
      - |cross|
-     - Core X11 window with ICCCM/EWMH properties, MIT-SHM damage uploads
-       (``HYPOTHESIS_X11_NO_SHM=1`` forces ``put_image``), X selections, OSC 52 and
-       the server keymap via ``libxkbcommon-x11``. **Not implemented**: DnD,
-       ``wp_cursor_shape``/OSC 22 pointer shapes, interactive OSC 99 report
-       tracking, and ``INCR`` clipboard transfers.
+     - Core X11 window with ICCCM/EWMH properties, X selections, OSC 52 and the
+       server keymap via ``libxkbcommon-x11``. The renderer defaults to EGL +
+       OpenGL ES (one instanced draw per frame over a glyph atlas) and falls back
+       to the CPU blitter when no GLES 3 context is available or an image is
+       visible; ``HYPOTHESIS_GPU=0`` forces the CPU path. MIT-SHM damage uploads
+       remain the CPU path's present mechanism (``HYPOTHESIS_X11_NO_SHM=1``
+       forces ``put_image``). **Not implemented**: DnD, ``wp_cursor_shape``/OSC 22
+       pointer shapes, interactive OSC 99 report tracking, and ``INCR`` clipboard
+       transfers.
 
 Protocol Support
 ----------------

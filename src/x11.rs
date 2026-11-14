@@ -43,7 +43,7 @@ use xkbcommon::xkb;
 
 use crate::args::{Args, InitialSize, WindowMode};
 use crate::defaults::SelectionTarget;
-use crate::font::Font;
+use crate::font::{Font, GlyphView};
 use crate::input::{KeyAction, Keyboard};
 use crate::keybind::{BINDINGS, Mods};
 use crate::notify::{notification_should_show, promote_title_body};
@@ -221,6 +221,16 @@ fn parse_xft_dpi(resources: &str) -> Option<f32> {
         .filter(|dpi| dpi.is_finite() && *dpi > 0.0)
 }
 
+/// Whether to try the GPU renderer. On by default; `HYPOTHESIS_GPU=0`, `off`,
+/// `false` or `cpu` keeps the CPU path, and any failure to create a context
+/// falls back to it too.
+fn gpu_enabled() -> bool {
+    !matches!(
+        std::env::var("HYPOTHESIS_GPU").ok().as_deref(),
+        Some("0" | "off" | "false" | "cpu")
+    )
+}
+
 /// Pointer state. Mirrors the subset of `window.rs`'s `Pointer` the X11 event
 /// model needs: X core motion is absolute, so there is no axis accumulation.
 struct Pointer {
@@ -342,6 +352,10 @@ impl Clock {
 }
 
 struct Backend {
+    /// The EGL/GLES renderer, when one could be created. `None` keeps the CPU
+    /// path; the field is declared first so it is dropped before the XCB
+    /// connection it draws through.
+    gpu: Option<render::GpuRenderer>,
     conn: XCBConnection,
     win: Window,
     gc: Gcontext,
@@ -375,6 +389,9 @@ struct Backend {
 
     scratch: render::RenderScratch,
     painted: render::PaintedCells,
+    /// The GPU path's persistent glyph lookup cache; the CPU path keeps one per
+    /// worker instead.
+    view: GlyphView,
     workers: render::Workers,
     scrolls: Vec<ScrollDamage>,
     coalesce: CoalesceScratch,
@@ -482,8 +499,21 @@ impl Backend {
         conn.flush()?;
 
         let framebuffer = vec![0u8; (width as usize) * (height as usize) * 4];
+        let gpu = if gpu_enabled() {
+            let xcb = conn.get_raw_xcb_connection();
+            match render::GpuRenderer::new_x11(xcb, win, width, height) {
+                Ok(gpu) => Some(gpu),
+                Err(e) => {
+                    eprintln!("hypothesis: GPU renderer unavailable ({e}); using the CPU renderer");
+                    None
+                }
+            }
+        } else {
+            None
+        };
 
         Ok(Self {
+            gpu,
             conn,
             win,
             gc,
@@ -512,6 +542,7 @@ impl Backend {
             shm_in_use: false,
             scratch: render::RenderScratch::default(),
             painted: render::PaintedCells::default(),
+            view: GlyphView::new(),
             workers: render::Workers::from_config(),
             scrolls: Vec::new(),
             coalesce: CoalesceScratch::default(),
@@ -1279,8 +1310,20 @@ impl Backend {
         if self.width <= 0 || self.height <= 0 {
             return;
         }
+        // Kitty images are composited by the CPU path only, so a frame that shows
+        // one is painted there in full: the GPU frame never reaches the pixel
+        // buffer the CPU compositor writes into, and an incremental CPU frame
+        // would start from stale pixels.
+        let graphics = self.gpu.is_some() && self.term.gfx_visible();
+        if graphics {
+            self.force_full = true;
+        }
         let full = std::mem::take(&mut self.force_full) | self.term.take_render_full();
         let flash_on = self.clock.flash_on;
+        if self.gpu.is_some() && !graphics {
+            self.present_gpu(flash_on);
+            return;
+        }
 
         self.term.dirty_cursor();
         self.term.selection_dirty_cells();
@@ -1377,6 +1420,58 @@ impl Backend {
         }
 
         self.upload();
+        if painted_blink && self.clock.blink_at.is_none() {
+            self.clock.blink_on = true;
+            self.clock.blink_at = Some(monotonic_ms() + i64::from(BLINK_INTERVAL_MS));
+        }
+    }
+
+    /// The GPU frame: clear, emit every cell as instances, then present with a
+    /// buffer swap. There is no damage reuse - the swap needs a whole frame
+    /// anyway, and `render_full_to` keeps the paint rules identical to the CPU
+    /// path.
+    fn present_gpu(&mut self, flash_on: bool) {
+        self.painted.fit(self.rows, self.cols);
+        let bg = if self.term.reverse_video {
+            self.term.colors.fg
+        } else {
+            self.term.colors.bg
+        };
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        gpu.begin_frame(self.width, self.height, bg);
+        let painted_blink = render::render_full_to(
+            &mut self.term,
+            &self.font,
+            gpu,
+            self.margin_x,
+            self.margin_y,
+            self.focused,
+            self.clock.blink_on,
+            self.clock.cursor_on,
+            &mut self.scratch,
+            &mut self.painted,
+            &mut self.view,
+        );
+        if flash_on {
+            let (color, alpha) = render::flash_color_alpha();
+            gpu.flash(color, alpha);
+        }
+        gpu.end_frame();
+        // Nothing here is drawn on the CPU, so scroll damage must still be
+        // drained (the next image frame or fallback must not see it again) and
+        // the frame's damage is the whole window.
+        self.scrolls.clear();
+        self.term.take_scroll_damage_into(&mut self.scrolls);
+        self.scrolls.clear();
+        self.damage.clear();
+        self.damage.push(BoxI {
+            x1: 0,
+            y1: 0,
+            x2: self.width,
+            y2: self.height,
+        });
         if painted_blink && self.clock.blink_at.is_none() {
             self.clock.blink_on = true;
             self.clock.blink_at = Some(monotonic_ms() + i64::from(BLINK_INTERVAL_MS));

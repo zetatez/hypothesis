@@ -1,9 +1,8 @@
 //! Drawing primitives: the cell clip and the glyph and decoration fills.
 
 use super::{argb_pixel, blend_row, fill_rect, rgb};
-use crate::font::{CellMetrics, Decorations, Glyph};
+use crate::font::{CellMetrics, Glyph};
 use crate::region::BoxI;
-use crate::terminal::UnderlineStyle;
 
 /// The cell being painted: where it sits, how many columns it runs across, plus
 /// the foreground state its glyph and decorations share. Its height is always
@@ -224,186 +223,6 @@ impl<'a> Surface<'a> {
         fill_rect(self.buf, self.width, r, argb_pixel(color));
     }
 
-    /// Draw a rectangle outline `t` pixels thick (the hollow cursor). Mirrors
-    /// foot's `draw_hollow_block`: four edge fills, the corners covered twice;
-    /// `t` is `roundf(scale)` so the border thickens on HiDPI (1px at 1x).
-    pub fn draw_outline(&mut self, cell: CellPaint, t: i32, color: u32) {
-        let m = self.metrics;
-        let (x, y) = (cell.x, self.origin_y);
-        let paint_w = cell.width(m);
-        let h = m.cell_height;
-        self.fill(x, y, paint_w, t, color); // top
-        self.fill(x, y + h - t, paint_w, t, color); // bottom
-        self.fill(x, y, t, h, color); // left
-        self.fill(x + paint_w - t, y, t, h, color); // right
-    }
-
-    /// Draw a strikeout across a cell, in the colour the caller passes - the cell
-    /// foreground, as foot's `render_cell` passes it to `draw_strikeout`. `decor`
-    /// is the cell face's row and weight, foot's `font` argument.
-    pub fn draw_strikeout(&mut self, cell: CellPaint, decor: Decorations, color: u32) {
-        self.fill(
-            cell.x,
-            self.origin_y + decor.strikethrough_y,
-            cell.width(self.metrics),
-            decor.strikethrough_thickness,
-            color,
-        );
-    }
-
-    /// Draw a styled underline across a cell. Mirrors foot's `draw_styled_underline`
-    /// (single/double/dotted/dashed/curly), adapted to the CPU `fill` blitter.
-    ///
-    /// `decor` is the cell face's row and weight, foot's `font` argument.
-    pub fn draw_underline(
-        &mut self,
-        style: UnderlineStyle,
-        cell: CellPaint,
-        decor: Decorations,
-        color: u32,
-    ) {
-        let m = self.metrics;
-        let (x, y) = (cell.x, self.origin_y);
-        let paint_w = cell.width(m);
-        // The cell box is checked at `Surface::new`; what this adds is the
-        // column span, at least one where it is resolved (the glyph-cache
-        // entry's `cols`, a cluster's registered width). The dash, dot and curl
-        // geometry all lean on the painted width being at least a pixel.
-        debug_assert!(paint_w >= 1);
-        // `face_decorations` derives both the font and the configured thickness
-        // through a `max(1)`, so the line is always at least a pixel.
-        debug_assert!(decor.underline_thickness >= 1);
-        let t = decor.underline_thickness;
-        // The underline's top edge, clamped so `band` pixels still fit above the
-        // cell bottom. foot clamps at each draw site with that site's own band
-        // (`draw_underline` / `draw_styled_underline`): one thickness for a
-        // single, dashed or dotted line, the full `thickness * 3` for the double
-        // and curly styles, which have to fit a whole wave.
-        let u_y = |band: i32| decor.underline_offset.min(m.cell_height - band);
-        match style {
-            UnderlineStyle::None => {}
-            UnderlineStyle::Single => {
-                self.fill(x, y + u_y(t), paint_w, t, color);
-            }
-            UnderlineStyle::Double => {
-                // Two lines a gap apart; keep them inside the cell.
-                let y0 = y + u_y(t * 3);
-                self.fill(x, y0, paint_w, t, color);
-                self.fill(x, y0 + t * 2, paint_w, t, color);
-            }
-            UnderlineStyle::Dotted => {
-                self.draw_dots(x, y + u_y(t), m.cell_width, t, color);
-            }
-            UnderlineStyle::Dashed => {
-                // Two dashes over the run, foot-style (`draw_styled_underline`): the
-                // dash width is a CEILING third of the run width
-                // (`dash_w = ceil_w/3 + (ceil_w%3 > 0)`), so when the width isn't a
-                // multiple of 3 the dash is 1px wider than a floor third and the
-                // second dash sits 2px further right.
-                let dash = paint_w / 3 + i32::from(paint_w % 3 > 0);
-                let dash_y = y + u_y(t);
-                self.fill(x, dash_y, dash, t, color);
-                self.fill(x + dash * 2, dash_y, dash, t, color);
-            }
-            UnderlineStyle::Curly => {
-                self.draw_curl(x, y + u_y(t * 3), paint_w, t, color);
-            }
-        }
-    }
-
-    /// Draw foot's dotted underline across one cell, its dots' top row at `top`.
-    /// Mirrors `draw_styled_underline`'s `UNDERLINE_DOTTED` arm: dots `t` square
-    /// starting at the cell's left edge, which is what keeps them aligned cell to
-    /// cell, over `cell_width` alone - foot reads that here and ignores `cols`, so
-    /// a double-width cell is dotted across its left half.
-    ///
-    /// The pixels the dots leave over are spread round-robin across the gaps
-    /// between them, so they fill the cell evenly. foot walks a `spacing[]` array
-    /// a pixel at a time; the same distribution falls out of a divide and its
-    /// remainder.
-    pub fn draw_dots(&mut self, x: i32, top: i32, cell_width: i32, t: i32, color: u32) {
-        // A dot and a gap of its own width take `2 * t`, so that is how many fit;
-        // a cell too narrow for one still gets one.
-        let per_cell = ((cell_width / t) / 2).max(1);
-        // Floored at zero for that narrow cell, the case foot's
-        // `while remaining > 0` walks straight past.
-        let remaining = (cell_width - per_cell * 2 * t).max(0);
-        // The first `extra_count` gaps take a pixel more than the rest.
-        let base_extra = remaining / per_cell;
-        let extra_count = remaining % per_cell;
-        let mut dot_x = x;
-        for i in 0..per_cell {
-            self.fill(dot_x, top, t, t, color);
-            let gap = t + base_extra + i32::from(i < extra_count);
-            dot_x += t + gap;
-        }
-    }
-
-    /// Draw foot's curl over a run `paint_w` wide, its `t * 3` band starting at
-    /// row `top`. Mirrors `draw_styled_underline`'s `UNDERLINE_CURLY` arm: a pair
-    /// of trapezoids running `bot` -> `top` -> `bot` across the run, both clipped
-    /// by pixman to the band. Their edges are straight lines, so foot's curl is
-    /// itself a triangle wave.
-    ///
-    /// What a trapezoid adds over a wave drawn a pixel per column is the stroke's
-    /// extent. Its two edges are one line offset vertically, by an amount foot
-    /// derives so the stroke measures `t` across the diagonal rather than straight
-    /// down the column: the steeper the wave, the taller each column's run, until
-    /// a steep enough one fills the band solid.
-    ///
-    /// Only the antialiasing is left to foot - pixman feathers the trapezoid
-    /// edges, and `fill` has no coverage to feather with (port.rst:
-    /// curly-underline).
-    pub fn draw_curl(&mut self, x: i32, top: i32, paint_w: i32, t: i32, color: u32) {
-        let band = t * 3;
-        // Half the stroke's vertical extent, foot's `th`, combined as foot
-        // combines its `th_2`, `bt_2` and `hx_2`: the squares of the thickness,
-        // of the band's height (foot's `bot - top`), and of half the run's width.
-        let th_2 = f64::from(t * t);
-        let bt_2 = f64::from(band * band);
-        let hx_2 = f64::from(paint_w * paint_w) / 4.0;
-        let half_stroke = ((th_2 + th_2 * bt_2 / hx_2).sqrt() / 2.0).round() as i32;
-        // The peak's column, foot's `half_x` (`x + ceil_w / 2.0`, which it
-        // truncates to an int).
-        let peak = paint_w / 2;
-        // The rise, then the fall. Their spans are NOT equal for an odd run:
-        // foot's second trapezoid runs `half_x` -> `full_x`, so the fall is a
-        // column longer than the rise.
-        for (span, away) in [(peak, -1), (paint_w - peak, 1)] {
-            // `half_x` lands on `x` for a 1px run, leaving foot's first trapezoid
-            // with both edges on the same vertical line: it has no area, and the
-            // fall draws the column by itself.
-            if span == 0 {
-                continue;
-            }
-            // How far the trapezoid leans past the run at the end where it meets
-            // `bot`, rounded up to a whole column. foot leaves that lean to the
-            // cell clip rather than trimming it, so the columns are drawn here
-            // too and `fill` clips them the same way.
-            let over = (half_stroke * span + band - 1) / band;
-            for dx in -over..paint_w + over {
-                // Columns from the peak, signed positive in this segment's own
-                // half. Read across the whole run rather than that half alone,
-                // because foot bounds its trapezoids by the band and not by
-                // `half_x`: each reaches a little way past the peak before the
-                // band cuts it off.
-                let from_peak = away * (dx - peak);
-                // The wave's centre row, rounded to the nearest whole one -
-                // `floor(n / span + 1/2)`, in integers. foot has no such
-                // rounding: pixman spreads a line falling between two rows over
-                // both of them.
-                let mid = (2 * band * from_peak + span).div_euclid(2 * span);
-                // Rows `mid - half_stroke .. mid + half_stroke`, less whatever
-                // the band cuts, moved onto the buffer.
-                let y0 = top + (mid - half_stroke).max(0);
-                let y1 = top + (mid + half_stroke).min(band);
-                if y0 < y1 {
-                    self.fill(x + dx, y0, 1, y1 - y0, color);
-                }
-            }
-        }
-    }
-
     /// Blit a cell's rasterized glyphs in its foreground colour, alpha-blending
     /// over what's there, running the pen across them as foot's `render_cell`
     /// does. One glyph for an ordinary scalar; a combining cluster hands over its
@@ -525,5 +344,31 @@ impl<'a> Surface<'a> {
                 blend_row(dst, glyph.data[s..s + span].iter().map(move |&a| (a, ink)));
             }
         }
+    }
+}
+
+impl super::RowPainter for Surface<'_> {
+    fn set_cell_clip(&mut self, cell: CellPaint, glyph_width: i32) -> i32 {
+        Surface::set_cell_clip(self, cell, glyph_width)
+    }
+
+    fn clear_clip(&mut self) {
+        Surface::clear_clip(self);
+    }
+
+    fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
+        Surface::fill(self, x, y, w, h, color);
+    }
+
+    fn blit_glyphs(&mut self, glyphs: &[Glyph], cell: CellPaint) {
+        Surface::blit_glyphs(self, glyphs, cell);
+    }
+
+    fn origin_y(&self) -> i32 {
+        self.origin_y
+    }
+
+    fn metrics(&self) -> CellMetrics {
+        self.metrics
     }
 }

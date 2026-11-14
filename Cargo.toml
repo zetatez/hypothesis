@@ -49,6 +49,12 @@ x11rb = { version = "0.13", features = ["allow-unsafe-code", "shm", "cursor"] }
 # Decode PNG payloads of the kitty graphics protocol (`f=100`), which the
 # protocol makes the one wire format every client may send.
 png = "0.18.1"
+# GPU rendering: EGL creates the context without linking against a particular
+# window system (X11 or Wayland), and glow loads the OpenGL ES entry points at
+# runtime, so a machine without a GPU driver simply fails to initialise and the
+# CPU renderer takes over.
+khronos-egl = { version = "6", features = ["dynamic"] }
+glow = "0.18"
 
 # Backs the `fontconfig` feature: thin bindings to the system libfontconfig (C),
 # loaded at runtime (dlopen) so a missing library degrades to blank glyphs.

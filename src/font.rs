@@ -41,6 +41,11 @@ use fontconfig::{
 /// `width*height*4` bytes of straight-alpha RGBA (`color == true`, for colour
 /// bitmap/outline fonts such as emoji).
 pub struct Glyph {
+    /// Stable identity for the GPU glyph atlas. Assigned once per raster, so a
+    /// cached glyph keeps its atlas entry across frames; a re-raster (font size
+    /// change, cache eviction) gets a new one and the old entry ages out with
+    /// the atlas.
+    pub id: u64,
     pub left: i32,
     pub top: i32,
     pub width: u32,
@@ -54,10 +59,18 @@ pub struct Glyph {
 }
 
 impl Glyph {
+    /// The next atlas identity. Zero is reserved for blank glyphs, which never
+    /// reach the atlas.
+    pub fn next_id() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// A glyph with no bitmap, which paints nothing and only moves the pen. The
     /// caller sets the advance.
     fn blank() -> Self {
         Self {
+            id: 0,
             left: 0,
             top: 0,
             width: 0,
@@ -2935,6 +2948,7 @@ fn rasterize_gid(
     );
 
     Some(Glyph {
+        id: Glyph::next_id(),
         left: image.placement.left,
         top: image.placement.top,
         width: image.placement.width,

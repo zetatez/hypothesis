@@ -88,10 +88,15 @@ X11. With neither variable set, Wayland is tried, so its error names the
 missing compositor. `HYPOTHESIS_X11_NO_SHM=1` forces the X11 backend's
 non-shared-memory upload path, for servers where MIT-SHM misbehaves.
 
-The X11 backend is a first pass: it renders through MIT-SHM damage uploads,
-uses the X server's own xkb keymap, and implements selections plus OSC 52. It
-has no drag-and-drop and no cursor-shape protocol (OSC 22 requests are
-ignored; the pointer stays a text I-beam). Its OSC 99 notifications are
+The X11 backend is a first pass: it uses the X server's own xkb keymap and
+implements selections plus OSC 52. It has no drag-and-drop and no cursor-shape
+protocol (OSC 22 requests are ignored; the pointer stays a text I-beam). Its
+default renderer is EGL + OpenGL ES: glyphs are drawn from one shelf-packed
+atlas in a single instanced draw per frame, while the original CPU blitter
+(``HYPOTHESIS_GPU=0``) remains the fallback if no GLES 3 context can be created.
+Wayland still uses the CPU renderer. Kitty images are composited by the CPU
+path, so a frame that shows an image falls back to it too; text frames stay on
+the GPU. Its OSC 99 notifications are
 fire-and-forget `notify-send` calls without activation or close reporting.
 Large clipboard transfers that an owner answers with `INCR` are skipped.
 
@@ -215,7 +220,8 @@ fork's `patches/`:
 
 - `kitty graphics` (`kittygfx.c`) is ported: the protocol state machine in
   `src/terminal/kitty_gfx.rs` follows the fork's structure, composited by the
-  software renderer instead of XRender.
+  CPU renderer instead of XRender (a frame with a visible image uses the CPU
+  path even when the GPU renderer is active).
 - DSR 0/5 (the fork's Neovim-compatibility commit) is ported in
   `src/terminal/csi.rs`.
 
