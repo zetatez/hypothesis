@@ -18,11 +18,12 @@ mod vt;
 
 pub use cell::{
     Attributes, CELL_COMB_CHARS_HI, CELL_COMB_CHARS_LO, CELL_SPACER, Cell, ColorSource, Coord,
-    Cursor, CursorStyle, MAX_CELL_COLS, Modifiers, MouseEvent, PointerShape, ScrollRegion,
-    SelectionKind, UnderlineRangeData, UnderlineStyle,
+    Cursor, CursorStyle, IMAGE_PLACEHOLDER_CHAR, MAX_CELL_COLS, Modifiers, MouseEvent,
+    PointerShape, ScrollRegion, SelectionKind, UnderlineRangeData, UnderlineStyle,
 };
 pub use grid::Row;
 pub use kitty_gfx::Gfx;
+pub use kitty_gfx::is_placeholder;
 use selection::{RegionScratch, Selection, SelectionRange};
 
 use std::cmp::{max, min};

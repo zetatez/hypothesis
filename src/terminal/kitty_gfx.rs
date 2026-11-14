@@ -8,23 +8,25 @@
 //! [`Gfx::draw`], the same software pipeline [`render`](crate::render) paints
 //! cells with.
 //!
+//! Unicode placeholder placements (`U=1`) are also supported: a virtual
+//! placement sizes an image to a cell box, and each `U+10EEEE` cell (with its
+//! row/column/image-id diacritics) displays the matching slice of that box.
+//! Rather than storing a per-cell image attribute, [`Gfx::draw`] scans the
+//! visible grid for placeholders each frame, which keeps the image tied to the
+//! text as it scrolls or is rewritten.
+//!
 //! Deliberately not implemented:
 //!
 //! - `o=z` compression (`i=32`): raw payloads are taken as sent.
 //! - Shared-memory transmission (`t=s`, `i=33`).
-//! - Unicode placeholder placements (`U=1`): they need a per-cell image
-//!   attribute (`ATTR_IMAGE` + `U+10EEEE` in the fork), which [`Cell`] has no
-//!   room for.
 //!
-//! The first two are what the `a=q` capability query asks about, so they answer
+//! Those are what the `a=q` capability query asks about, so they answer
 //! `ENOTSUP` rather than claiming support a client would then rely on.
-//! Placeholders are a placement mode, not a query, so no reply mentions them.
-//!
-//! [`Cell`]: super::Cell
 
 use std::fmt::Write as _;
 
-use super::Coord;
+use super::grid::Grid;
+use super::{Composed, Coord, IMAGE_PLACEHOLDER_CHAR};
 
 /// Largest accepted image edge, in pixels (`MAX_IMAGE_DIM`).
 pub const MAX_IMAGE_DIM: i32 = 16384;
@@ -115,6 +117,80 @@ struct Placement {
     scaled: Scaled,
 }
 
+/// A virtual placement (`U=1`): an invisible prototype that gives placeholder
+/// cells an image and a cell box to fit it into. It has no screen position of
+/// its own; every `U+10EEEE` cell that names it supplies one.
+#[derive(Debug)]
+struct VirtualPlacement {
+    screen: Screen,
+    image_id: u32,
+    placement_id: u32,
+    /// Requested box in cells; `0` means "as close to the image's natural size
+    /// as whole cells allow" (the protocol's rule).
+    cols: i32,
+    rows: i32,
+    /// The image fitted into the box, centre-padded when the aspect ratio
+    /// leaves spare room (`pad_x`/`pad_y`).
+    scaled: Scaled,
+    pad_x: i32,
+    pad_y: i32,
+}
+
+/// A maximal run of placeholder cells naming the same image, as kitty's
+/// `screen_render_line_graphics` accumulates it. Values are 1-based like kitty's
+/// (0 means "unknown" while a cell is being examined); the image id's high byte
+/// is `high - 1`, and the row/column are decremented to reach the box origin.
+#[derive(Debug, Default)]
+struct PlaceholderRun {
+    len: i32,
+    lower24: u32,
+    pid: u32,
+    high: u32,
+    row: u32,
+    col: u32,
+}
+
+/// The row/column diacritics of the Unicode placeholder protocol, in index
+/// order: `ROWCOLUMN_DIACRITICS[n]` encodes the number `n`. Generated from
+/// kitty's `rowcolumn-diacritics.txt`, which is a fixed Unicode 6.0 list - the
+/// index of a code point in it *is* its value, so it must not be re-sorted or
+/// extended (U+2DFF is 244, for example, and clients rely on that).
+const ROWCOLUMN_DIACRITICS: [u32; 297] = [
+    0x0305, 0x030D, 0x030E, 0x0310, 0x0312, 0x033D, 0x033E, 0x033F, 0x0346, 0x034A, 0x034B, 0x034C,
+    0x0350, 0x0351, 0x0352, 0x0357, 0x035B, 0x0363, 0x0364, 0x0365, 0x0366, 0x0367, 0x0368, 0x0369,
+    0x036A, 0x036B, 0x036C, 0x036D, 0x036E, 0x036F, 0x0483, 0x0484, 0x0485, 0x0486, 0x0487, 0x0592,
+    0x0593, 0x0594, 0x0595, 0x0597, 0x0598, 0x0599, 0x059C, 0x059D, 0x059E, 0x059F, 0x05A0, 0x05A1,
+    0x05A8, 0x05A9, 0x05AB, 0x05AC, 0x05AF, 0x05C4, 0x0610, 0x0611, 0x0612, 0x0613, 0x0614, 0x0615,
+    0x0616, 0x0617, 0x0657, 0x0658, 0x0659, 0x065A, 0x065B, 0x065D, 0x065E, 0x06D6, 0x06D7, 0x06D8,
+    0x06D9, 0x06DA, 0x06DB, 0x06DC, 0x06DF, 0x06E0, 0x06E1, 0x06E2, 0x06E4, 0x06E7, 0x06E8, 0x06EB,
+    0x06EC, 0x0730, 0x0732, 0x0733, 0x0735, 0x0736, 0x073A, 0x073D, 0x073F, 0x0740, 0x0741, 0x0743,
+    0x0745, 0x0747, 0x0749, 0x074A, 0x07EB, 0x07EC, 0x07ED, 0x07EE, 0x07EF, 0x07F0, 0x07F1, 0x07F3,
+    0x0816, 0x0817, 0x0818, 0x0819, 0x081B, 0x081C, 0x081D, 0x081E, 0x081F, 0x0820, 0x0821, 0x0822,
+    0x0823, 0x0825, 0x0826, 0x0827, 0x0829, 0x082A, 0x082B, 0x082C, 0x082D, 0x0951, 0x0953, 0x0954,
+    0x0F82, 0x0F83, 0x0F86, 0x0F87, 0x135D, 0x135E, 0x135F, 0x17DD, 0x193A, 0x1A17, 0x1A75, 0x1A76,
+    0x1A77, 0x1A78, 0x1A79, 0x1A7A, 0x1A7B, 0x1A7C, 0x1B6B, 0x1B6D, 0x1B6E, 0x1B6F, 0x1B70, 0x1B71,
+    0x1B72, 0x1B73, 0x1CD0, 0x1CD1, 0x1CD2, 0x1CDA, 0x1CDB, 0x1CE0, 0x1DC0, 0x1DC1, 0x1DC3, 0x1DC4,
+    0x1DC5, 0x1DC6, 0x1DC7, 0x1DC8, 0x1DC9, 0x1DCB, 0x1DCC, 0x1DD1, 0x1DD2, 0x1DD3, 0x1DD4, 0x1DD5,
+    0x1DD6, 0x1DD7, 0x1DD8, 0x1DD9, 0x1DDA, 0x1DDB, 0x1DDC, 0x1DDD, 0x1DDE, 0x1DDF, 0x1DE0, 0x1DE1,
+    0x1DE2, 0x1DE3, 0x1DE4, 0x1DE5, 0x1DE6, 0x1DFE, 0x20D0, 0x20D1, 0x20D4, 0x20D5, 0x20D6, 0x20D7,
+    0x20DB, 0x20DC, 0x20E1, 0x20E7, 0x20E9, 0x20F0, 0x2CEF, 0x2CF0, 0x2CF1, 0x2DE0, 0x2DE1, 0x2DE2,
+    0x2DE3, 0x2DE4, 0x2DE5, 0x2DE6, 0x2DE7, 0x2DE8, 0x2DE9, 0x2DEA, 0x2DEB, 0x2DEC, 0x2DED, 0x2DEE,
+    0x2DEF, 0x2DF0, 0x2DF1, 0x2DF2, 0x2DF3, 0x2DF4, 0x2DF5, 0x2DF6, 0x2DF7, 0x2DF8, 0x2DF9, 0x2DFA,
+    0x2DFB, 0x2DFC, 0x2DFD, 0x2DFE, 0x2DFF, 0xA66F, 0xA67C, 0xA67D, 0xA6F0, 0xA6F1, 0xA8E0, 0xA8E1,
+    0xA8E2, 0xA8E3, 0xA8E4, 0xA8E5, 0xA8E6, 0xA8E7, 0xA8E8, 0xA8E9, 0xA8EA, 0xA8EB, 0xA8EC, 0xA8ED,
+    0xA8EE, 0xA8EF, 0xA8F0, 0xA8F1, 0xAAB0, 0xAAB2, 0xAAB3, 0xAAB7, 0xAAB8, 0xAABE, 0xAABF, 0xAAC1,
+    0xFE20, 0xFE21, 0xFE22, 0xFE23, 0xFE24, 0xFE25, 0xFE26, 0x10A0F, 0x10A38, 0x1D185, 0x1D186,
+    0x1D187, 0x1D188, 0x1D189, 0x1D1AA, 0x1D1AB, 0x1D1AC, 0x1D1AD, 0x1D242, 0x1D243, 0x1D244,
+];
+
+/// The value a placeholder diacritic names, 0 when it is not one of the
+/// protocol's diacritics (kitty's `diacritic_to_num`).
+fn diacritic_value(c: char) -> u32 {
+    ROWCOLUMN_DIACRITICS
+        .binary_search(&(c as u32))
+        .map_or(0, |index| index as u32 + 1)
+}
+
 /// The parsed `key=value` control string of one APC command.
 #[derive(Debug, Clone, Default)]
 struct Control {
@@ -145,7 +221,7 @@ struct Control {
     quiet: Option<i32>,
     more: Option<i32>,
     delete_what: Option<u8>,
-    /// `U=1` requests a virtual Unicode-placeholder placement (unsupported).
+    /// `U=1` requests a virtual Unicode-placeholder placement.
     unicode_placeholder: Option<i32>,
 }
 
@@ -173,6 +249,8 @@ pub struct Outcome {
 pub struct Gfx {
     images: Vec<Image>,
     placements: Vec<Placement>,
+    /// Invisible `U=1` placements that placeholder cells refer to.
+    virtuals: Vec<VirtualPlacement>,
     /// Indices of this screen's placements, in z-order, rebuilt by [`Gfx::draw`].
     /// Kept on the state so a repaint reuses the allocation instead of
     /// collecting one per frame.
@@ -192,6 +270,7 @@ impl Default for Gfx {
         Self {
             images: Vec::new(),
             placements: Vec::new(),
+            virtuals: Vec::new(),
             draw_order: Vec::new(),
             upload: None,
             next_id: 1,
@@ -219,12 +298,17 @@ impl Gfx {
             self.placements[i].scaled = Scaled::default();
             self.update_span(i);
         }
-        had_placements
+        // A virtual placement's fitted box is measured in cells too.
+        for v in &mut self.virtuals {
+            v.scaled = Scaled::default();
+        }
+        had_placements || !self.virtuals.is_empty()
     }
 
     /// Drop every image and placement (RIS, the fork's `gfx_reset`).
     pub fn reset(&mut self) {
         self.placements.clear();
+        self.virtuals.clear();
         self.images.clear();
         self.draw_order.clear();
         self.upload = None;
@@ -267,9 +351,10 @@ impl Gfx {
     /// entry). The image data stays: a program may place it again without
     /// retransmitting.
     pub fn clear_screen(&mut self, screen: Screen) -> bool {
-        let before = self.placements.len();
+        let before = self.placements.len() + self.virtuals.len();
         self.placements.retain(|p| p.screen != screen);
-        before != self.placements.len()
+        self.virtuals.retain(|v| v.screen != screen);
+        before != self.placements.len() + self.virtuals.len()
     }
 
     /// Handle one APC payload. `payload` starts with the `G` that introduces a
@@ -296,8 +381,7 @@ impl Gfx {
                     let unsupported = matches!(control.id, Some(32 | 33))
                         || control.compression.is_some()
                         || control.medium == Some(b's')
-                        || matches!(control.format, Some(8 | 16))
-                        || control.unicode_placeholder == Some(1);
+                        || matches!(control.format, Some(8 | 16));
                     self.reply(&control, if unsupported { "ENOTSUP" } else { "OK" });
                     return Some(outcome);
                 }
@@ -323,8 +407,7 @@ impl Gfx {
         if matches!(control.action, Some(b't' | b'T' | b'p'))
             && (control.compression.is_some()
                 || control.medium == Some(b's')
-                || matches!(control.format, Some(8 | 16))
-                || control.unicode_placeholder == Some(1))
+                || matches!(control.format, Some(8 | 16)))
         {
             self.upload = None;
             self.reply(&control, "ENOTSUP");
@@ -366,6 +449,11 @@ impl Gfx {
     /// `buf` is the frame's ARGB8888 pixels (`[B, G, R, A]` per pixel), `width`
     /// and `height` its geometry, and `margin_x`/`margin_y` the grid origin, so a
     /// placement's cell coordinates land where the cells do.
+    ///
+    /// The grid and its `Composed` table are needed because Unicode
+    /// placeholders are text: the image layer follows the cells, not a
+    /// placement list.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         buf: &mut [u8],
@@ -374,72 +462,242 @@ impl Gfx {
         margin_x: i32,
         margin_y: i32,
         screen: Screen,
+        grid: &Grid,
+        screen_rows: i32,
+        composed: &Composed,
     ) {
-        // Split the borrows once: the order is rebuilt in place, the placements
-        // are read for geometry and written for their scaled copy, and the
-        // images stay shared through the whole walk.
+        {
+            // Split the borrows once: the order is rebuilt in place, the
+            // placements are read for geometry and written for their scaled
+            // copy, and the images stay shared through the whole walk.
+            let Self {
+                placements,
+                images,
+                draw_order,
+                cell_width,
+                cell_height,
+                ..
+            } = self;
+            let (cell_width, cell_height) = (*cell_width, *cell_height);
+            // Chunk the frame once: `blit` writes whole pixels, and its inner
+            // loop indexes scanlines rather than byte offsets.
+            let frame = buf.as_chunks_mut::<4>().0;
+            // z-order, stable so equal z keep their placement order (the fork
+            // sorts its array the same way with a comparator on z alone).
+            draw_order.clear();
+            draw_order.extend((0..placements.len()).filter(|&i| placements[i].screen == screen));
+            // Equal z: the protocol gives the lower image id the lower layer.
+            // The sort is stable, so identical ids keep their placement order.
+            draw_order.sort_by_key(|&i| (placements[i].z, placements[i].image_id));
+            let mut scaled_bytes = 0usize;
+            for &index in draw_order.iter() {
+                // Geometry from a shared borrow, so a repaint of an unchanged
+                // placement copies nothing: cloning the placement here used to
+                // duplicate its whole scaled pixel buffer every frame.
+                let placement = &placements[index];
+                let Some(image) = images.iter().find(|im| im.id == placement.image_id) else {
+                    continue;
+                };
+                let (source, dest_w, dest_h, pad_x, pad_y) =
+                    placement_geometry(placement, image, cell_width, cell_height);
+                // The scale buffer is `dest_w * dest_h * 4` bytes: a placement
+                // sized in cells makes `dest` remote-controlled, so bound what one
+                // may allocate.
+                if i64::from(dest_w) * i64::from(dest_h) > MAX_IMAGE_PIXELS as i64 {
+                    continue;
+                }
+                let bytes = (dest_w as usize) * (dest_h as usize) * 4;
+                if scaled_bytes + bytes > MAX_SCALED_BYTES {
+                    continue;
+                }
+                scaled_bytes += bytes;
+                let x0 = margin_x + placement.col * cell_width + placement.x_off + pad_x;
+                let y0 = margin_y + placement.row * cell_height + placement.y_off + pad_y;
+                // Rebuild the scaled copy only when what it was made from changed:
+                // a repaint of the same screen must not rescale every frame.
+                let scaled = &mut placements[index].scaled;
+                let stale = scaled.width != dest_w
+                    || scaled.height != dest_h
+                    || scaled.generation != image.generation;
+                if stale {
+                    *scaled = scale_rgba(
+                        &image.pixels,
+                        image.width,
+                        source,
+                        dest_w,
+                        dest_h,
+                        image.generation,
+                    );
+                }
+                blit(frame, width, height, x0, y0, scaled);
+            }
+        }
+        // Placeholder images are a layer of their own: they follow ordinary
+        // text, not the placement list, so they are found by scanning the grid.
+        self.draw_placeholders(
+            buf,
+            width,
+            height,
+            margin_x,
+            margin_y,
+            screen,
+            grid,
+            screen_rows,
+            composed,
+        );
+    }
+
+    /// Draw the images named by `U+10EEEE` cells on `screen` (the Unicode
+    /// placeholder protocol). Scans the visible rows in order and ports kitty's
+    /// run inference: a cell that repeats the previous image id may omit some
+    /// diacritics and inherit them from the cell to its left.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_placeholders(
+        &mut self,
+        buf: &mut [u8],
+        width: i32,
+        height: i32,
+        margin_x: i32,
+        margin_y: i32,
+        screen: Screen,
+        grid: &Grid,
+        screen_rows: i32,
+        composed: &Composed,
+    ) {
+        if self.virtuals.is_empty() {
+            return;
+        }
+        let frame = buf.as_chunks_mut::<4>().0;
+        let cols = grid.num_cols;
+        for row in 0..screen_rows.min(grid.num_rows) {
+            let cells = &grid.row(row).cells;
+            let mut run = PlaceholderRun::default();
+            for col in 0..cols {
+                let cell = &cells[col as usize];
+                let seq = placeholder_sequence(cell.wc, composed);
+                let (lower24, pid, high, img_row, img_col) = seq.map_or((0, 0, 0, 0, 0), |seq| {
+                    let mut it = seq.iter().copied();
+                    let _placeholder = it.next();
+                    let row = it.next().map_or(0, diacritic_value);
+                    let col = it.next().map_or(0, diacritic_value);
+                    let high = it.next().map_or(0, diacritic_value);
+                    (
+                        cell.attrs.fg(),
+                        0, // underline colour (placement id) is not tracked
+                        high,
+                        row,
+                        col,
+                    )
+                });
+                let is_placeholder = seq.is_some();
+                if run.len > 0
+                    && is_placeholder
+                    && lower24 == run.lower24
+                    && pid == run.pid
+                    && (img_row == 0 || img_row == run.row)
+                    && (img_col == 0 || img_col == run.col + 1)
+                    && (high == 0 || high == run.high)
+                {
+                    run.len += 1;
+                    run.row = run.row.max(1);
+                    run.col += 1;
+                    run.high = run.high.max(1);
+                    continue;
+                }
+                if run.len > 0 {
+                    self.blit_placeholder_run(
+                        frame, width, height, margin_x, margin_y, screen, row, col, &run,
+                    );
+                    run = PlaceholderRun::default();
+                }
+                if is_placeholder {
+                    run = PlaceholderRun {
+                        len: 1,
+                        lower24,
+                        pid,
+                        high: high.max(1),
+                        row: img_row.max(1),
+                        col: img_col.max(1),
+                    };
+                }
+            }
+            if run.len > 0 {
+                self.blit_placeholder_run(
+                    frame, width, height, margin_x, margin_y, screen, row, cols, &run,
+                );
+            }
+        }
+    }
+
+    /// Draw one run of consecutive placeholder cells: kitty turns a run into one
+    /// real image reference covering `run.len` cells of image row `run.row`.
+    #[allow(clippy::too_many_arguments)]
+    fn blit_placeholder_run(
+        &mut self,
+        frame: &mut [[u8; 4]],
+        width: i32,
+        height: i32,
+        margin_x: i32,
+        margin_y: i32,
+        screen: Screen,
+        screen_row: i32,
+        end_col: i32,
+        run: &PlaceholderRun,
+    ) {
+        let image_id = run.lower24 | ((run.high - 1) << 24);
         let Self {
-            placements,
             images,
-            draw_order,
+            virtuals,
             cell_width,
             cell_height,
             ..
         } = self;
-        let (cell_width, cell_height) = (*cell_width, *cell_height);
-        // Chunk the frame once: `blit` writes whole pixels, and its inner loop
-        // indexes scanlines rather than byte offsets.
-        let buf = buf.as_chunks_mut::<4>().0;
-        // z-order, stable so equal z keep their placement order (the fork sorts
-        // its array the same way with a comparator on z alone).
-        draw_order.clear();
-        draw_order.extend((0..placements.len()).filter(|&i| placements[i].screen == screen));
-        // Equal z: the protocol gives the lower image id the lower layer. The
-        // sort is stable, so identical ids keep their placement order.
-        draw_order.sort_by_key(|&i| (placements[i].z, placements[i].image_id));
-        if draw_order.is_empty() {
+        let Some(v) = virtuals.iter_mut().find(|v| {
+            v.screen == screen
+                && v.image_id == image_id
+                && (run.pid == 0 || v.placement_id == run.pid)
+        }) else {
+            return;
+        };
+        let Some(image) = images.iter().find(|im| im.id == v.image_id) else {
+            return;
+        };
+        let (cw, ch) = (*cell_width, *cell_height);
+        let (box_cols, box_rows) = virtual_box(v.cols, v.rows, image.width, image.height, cw, ch);
+        // The fitted box is remote-controlled (`c`/`r` are clamped to
+        // `MAX_SPAN_CELLS`), so bound the scale buffer like a placement's.
+        let (dest_w, dest_h, pad_x, pad_y) =
+            fit_into_box(image.width, image.height, box_cols, box_rows, cw, ch);
+        if i64::from(dest_w) * i64::from(dest_h) > MAX_IMAGE_PIXELS as i64 {
             return;
         }
-        let mut scaled_bytes = 0usize;
-        for &index in draw_order.iter() {
-            // Geometry from a shared borrow, so a repaint of an unchanged
-            // placement copies nothing: cloning the placement here used to
-            // duplicate its whole scaled pixel buffer every frame.
-            let placement = &placements[index];
-            let Some(image) = images.iter().find(|im| im.id == placement.image_id) else {
-                continue;
-            };
-            let (source, dest_w, dest_h, pad_x, pad_y) =
-                placement_geometry(placement, image, cell_width, cell_height);
-            // The scale buffer is `dest_w * dest_h * 4` bytes: a placement sized in
-            // cells makes `dest` remote-controlled, so bound what one may allocate.
-            if i64::from(dest_w) * i64::from(dest_h) > MAX_IMAGE_PIXELS as i64 {
-                continue;
-            }
-            let bytes = (dest_w as usize) * (dest_h as usize) * 4;
-            if scaled_bytes + bytes > MAX_SCALED_BYTES {
-                continue;
-            }
-            scaled_bytes += bytes;
-            let x0 = margin_x + placement.col * cell_width + placement.x_off + pad_x;
-            let y0 = margin_y + placement.row * cell_height + placement.y_off + pad_y;
-            // Rebuild the scaled copy only when what it was made from changed:
-            // a repaint of the same screen must not rescale every frame.
-            let scaled = &mut placements[index].scaled;
-            let stale = scaled.width != dest_w
-                || scaled.height != dest_h
-                || scaled.generation != image.generation;
-            if stale {
-                *scaled = scale_rgba(
-                    &image.pixels,
-                    image.width,
-                    source,
-                    dest_w,
-                    dest_h,
-                    image.generation,
-                );
-            }
-            blit(buf, width, height, x0, y0, scaled);
+        let stale = v.scaled.width != dest_w
+            || v.scaled.height != dest_h
+            || v.scaled.generation != image.generation;
+        if stale {
+            v.scaled = scale_rgba(
+                &image.pixels,
+                image.width,
+                (0, 0, image.width, image.height),
+                dest_w,
+                dest_h,
+                image.generation,
+            );
+        }
+        v.pad_x = pad_x;
+        v.pad_y = pad_y;
+        let start_screen = end_col - run.len;
+        let start_img_col = run.col as i32 - run.len;
+        let img_row = run.row as i32 - 1;
+        for offset in 0..run.len {
+            let img_col = start_img_col + offset;
+            let x0 = margin_x + (start_screen + offset) * cw;
+            let y0 = margin_y + screen_row * ch;
+            let src_x = img_col * cw - pad_x;
+            let src_y = img_row * ch - pad_y;
+            blit_region(
+                frame, width, height, x0, y0, &v.scaled, src_x, src_y, cw, ch,
+            );
         }
     }
 
@@ -590,11 +848,41 @@ impl Gfx {
 
     fn remove_image(&mut self, id: u32) {
         self.placements.retain(|p| p.image_id != id);
+        self.virtuals.retain(|v| v.image_id != id);
         self.remove_image_data(id);
     }
 
     fn image_used(&self, id: u32) -> bool {
         self.placements.iter().any(|p| p.image_id == id)
+            || self.virtuals.iter().any(|v| v.image_id == id)
+    }
+
+    fn add_virtual(&mut self, control: &Control, screen: Screen) -> bool {
+        let Some(image_id) = control.id else {
+            return false;
+        };
+        if !self.images.iter().any(|im| im.id == image_id) {
+            return false;
+        }
+        let placement_id = control.placement_id.unwrap_or(0);
+        if placement_id != 0 {
+            self.virtuals
+                .retain(|v| !(v.image_id == image_id && v.placement_id == placement_id));
+        }
+        if self.virtuals.len() >= MAX_PLACEMENTS {
+            return false;
+        }
+        self.virtuals.push(VirtualPlacement {
+            screen,
+            image_id,
+            placement_id,
+            cols: control.cols.unwrap_or(0).clamp(0, MAX_SPAN_CELLS),
+            rows: control.rows.unwrap_or(0).clamp(0, MAX_SPAN_CELLS),
+            scaled: Scaled::default(),
+            pad_x: 0,
+            pad_y: 0,
+        });
+        true
     }
 
     fn add_placement(&mut self, control: &Control, screen: Screen, cursor: Coord) -> bool {
@@ -668,7 +956,7 @@ impl Gfx {
         // Uppercase forms additionally drop the image data left unused.
         let upper = raw.is_ascii_uppercase();
         let op = raw.to_ascii_lowercase();
-        let before = self.placements.len();
+        let before = self.placements.len() + self.virtuals.len();
         match op {
             b'a' => self.placements.retain(|p| p.screen != screen),
             b'i' | b'n' => {
@@ -683,12 +971,20 @@ impl Gfx {
                             && control.placement_id.is_none_or(|pid| p.placement_id == pid);
                         !hit
                     });
+                    // `i`/`n` are among the two delete forms that also drop
+                    // virtual placements (they name an image, not a location).
+                    self.virtuals.retain(|v| {
+                        let hit = v.image_id == id
+                            && control.placement_id.is_none_or(|pid| v.placement_id == pid);
+                        !hit
+                    });
                 }
             }
             b'r' => {
                 let lo = control.sx.unwrap_or(0).max(0) as u32;
                 let hi = control.sy.map_or(u32::MAX, |sy| sy.max(0) as u32);
                 self.placements.retain(|p| !(lo..=hi).contains(&p.image_id));
+                self.virtuals.retain(|v| !(lo..=hi).contains(&v.image_id));
             }
             b'p' | b'q' | b'c' | b'x' | b'y' | b'z' => {
                 let px = control.sx.unwrap_or(cursor.col + 1) - 1;
@@ -718,7 +1014,7 @@ impl Gfx {
             // `f` deletes animation frames, which are not stored here.
             _ => {}
         }
-        changed |= before != self.placements.len();
+        changed |= before != self.placements.len() + self.virtuals.len();
         if upper {
             let ids: Vec<u32> = match op {
                 b'i' | b'n' => self.referred_image(control).into_iter().collect::<Vec<_>>(),
@@ -779,12 +1075,18 @@ impl Gfx {
             }
             let mut reply = control.clone();
             reply.id = Some(id);
-            if self.add_placement(&reply, screen, cursor) {
-                self.reply(&reply, "OK");
+            let placed = if control.unicode_placeholder == Some(1) {
+                // A virtual placement is invisible: it only supplies the cell
+                // box and image for later placeholder cells, so the cursor
+                // does not move.
+                self.add_virtual(&reply, screen)
+            } else if self.add_placement(&reply, screen, cursor) {
                 self.advance_cursor(&reply, id, outcome);
+                true
             } else {
-                self.reply(&reply, "EPLACE");
-            }
+                false
+            };
+            self.reply(&reply, if placed { "OK" } else { "EPLACE" });
             return;
         }
         if action != b't' && action != b'T' {
@@ -845,9 +1147,13 @@ impl Gfx {
         if action == b'T' {
             let mut place = reply.clone();
             place.id = Some(id);
-            ok = self.add_placement(&place, screen, cursor);
-            if ok {
-                self.advance_cursor(&place, id, outcome);
+            if control.unicode_placeholder == Some(1) {
+                ok = self.add_virtual(&place, screen);
+            } else {
+                ok = self.add_placement(&place, screen, cursor);
+                if ok {
+                    self.advance_cursor(&place, id, outcome);
+                }
             }
         }
         self.reply(&reply, if ok { "OK" } else { "EPLACE" });
@@ -978,15 +1284,97 @@ impl super::Terminal {
         margin_x: i32,
         margin_y: i32,
     ) {
+        let screen = Screen::of(self.alt_screen);
         self.gfx.draw(
             buf,
             width,
             height,
             margin_x,
             margin_y,
-            Screen::of(self.alt_screen),
+            screen,
+            &self.grid,
+            self.rows,
+            &self.composed,
         );
     }
+}
+
+/// The placeholder sequence of a cell, or `None` when it is not a placeholder.
+/// A bare `U+10EEEE` (no diacritics) has an empty sequence; a composed cluster
+/// starts with `U+10EEEE` and carries the row/column/id-high diacritics after
+/// it.
+fn placeholder_sequence(wc: u32, composed: &Composed) -> Option<&[char]> {
+    if wc == IMAGE_PLACEHOLDER_CHAR {
+        return Some(&[]);
+    }
+    if !(super::CELL_COMB_CHARS_LO..super::CELL_SPACER).contains(&wc) {
+        return None;
+    }
+    composed.lookup(wc).filter(|seq| {
+        seq.first()
+            .is_some_and(|&c| c as u32 == IMAGE_PLACEHOLDER_CHAR)
+    })
+}
+
+/// Whether a cell displays an image placeholder, so the renderer must leave its
+/// glyph undrawn (the image layer covers it; transparent parts show the cell's
+/// background).
+pub fn is_placeholder(wc: u32, composed: &Composed) -> bool {
+    placeholder_sequence(wc, composed).is_some()
+}
+
+/// The effective cell box of a virtual placement: `c`/`r`, or the image's
+/// natural size rounded up to whole cells when the client left them zero.
+fn virtual_box(
+    cols: i32,
+    rows: i32,
+    image_width: i32,
+    image_height: i32,
+    cell_width: i32,
+    cell_height: i32,
+) -> (i32, i32) {
+    let auto_cols = || (image_width + cell_width - 1) / cell_width;
+    let auto_rows = || (image_height + cell_height - 1) / cell_height;
+    match (cols > 0, rows > 0) {
+        (true, true) => (cols, rows),
+        (true, false) => {
+            let width_px = i64::from(cols) * i64::from(cell_width);
+            let height_px = width_px as f64 * f64::from(image_height) / f64::from(image_width);
+            (cols, (height_px / f64::from(cell_height)).ceil() as i32)
+        }
+        (false, true) => {
+            let height_px = i64::from(rows) * i64::from(cell_height);
+            let width_px = height_px as f64 * f64::from(image_width) / f64::from(image_height);
+            ((width_px / f64::from(cell_width)).ceil() as i32, rows)
+        }
+        (false, false) => (auto_cols(), auto_rows()),
+    }
+}
+
+/// Fit an image into a `cols` x `rows` cell box, preserving aspect ratio and
+/// centring the spare room (kitty's `grman_put_cell_image` geometry).
+fn fit_into_box(
+    image_width: i32,
+    image_height: i32,
+    cols: i32,
+    rows: i32,
+    cell_width: i32,
+    cell_height: i32,
+) -> (i32, i32, i32, i32) {
+    let box_width = cols.max(1) * cell_width;
+    let box_height = rows.max(1) * cell_height;
+    let scale = (f64::from(box_width) / f64::from(image_width.max(1)))
+        .min(f64::from(box_height) / f64::from(image_height.max(1)));
+    let dest_width = f64::from(image_width).mul_add(scale, 0.5) as i32;
+    let dest_height = f64::from(image_height).mul_add(scale, 0.5) as i32;
+    let dest_width = dest_width.clamp(1, box_width);
+    let dest_height = dest_height.clamp(1, box_height);
+    (
+        dest_width,
+        dest_height,
+        (box_width - dest_width) / 2,
+        (box_height - dest_height) / 2,
+    )
 }
 
 /// The source rectangle and destination size of a placement (`placement_dims`).
@@ -1208,6 +1596,56 @@ fn blit(buf: &mut [[u8; 4]], width: i32, height: i32, x0: i32, y0: i32, scaled: 
             }
             // Division by 255 in its shift-add form, exact for every sum a
             // blend can make (see `render::pixels::blend`).
+            for (channel, source) in [(0usize, 2usize), (1, 1), (2, 0)] {
+                let sum = u32::from(src[source]) * alpha + u32::from(dst[channel]) * (255 - alpha);
+                dst[channel] = ((sum + 1 + (sum >> 8)) >> 8) as u8;
+            }
+            dst[3] = 0xff;
+        }
+    }
+}
+
+/// Alpha-blend the `src_w` x `src_h` rectangle at `(src_x, src_y)` of `scaled`
+/// over the frame at `(x0, y0)`, clipping both the source window (whose origin
+/// may be negative when the image is letterboxed) and the frame.
+#[allow(clippy::too_many_arguments)]
+fn blit_region(
+    buf: &mut [[u8; 4]],
+    width: i32,
+    height: i32,
+    x0: i32,
+    y0: i32,
+    scaled: &Scaled,
+    src_x: i32,
+    src_y: i32,
+    src_w: i32,
+    src_h: i32,
+) {
+    let first_col = (-x0).max(0).max(-src_x);
+    let last_col = src_w.min(width - x0).min(scaled.width - src_x);
+    let first_row = (-y0).max(0).max(-src_y);
+    let last_row = src_h.min(height - y0).min(scaled.height - src_y);
+    if first_col >= last_col || first_row >= last_row {
+        return;
+    }
+    let frame_width = width as usize;
+    let scaled_width = scaled.width as usize;
+    for row in first_row..last_row {
+        let y = y0 + row;
+        let src_row_start = (src_y + row) as usize * scaled_width;
+        let dst_row = &mut buf[y as usize * frame_width + (x0 + first_col) as usize..]
+            [..(last_col - first_col) as usize];
+        let src_start = (src_row_start + (src_x + first_col) as usize) * 4;
+        let src_row = &scaled.pixels[src_start..][..(last_col - first_col) as usize * 4];
+        for (dst, src) in dst_row.iter_mut().zip(src_row.chunks_exact(4)) {
+            let alpha = u32::from(src[3]);
+            if alpha == 0 {
+                continue;
+            }
+            if alpha == 0xff {
+                *dst = [src[2], src[1], src[0], 0xff];
+                continue;
+            }
             for (channel, source) in [(0usize, 2usize), (1, 1), (2, 0)] {
                 let sum = u32::from(src[source]) * alpha + u32::from(dst[channel]) * (255 - alpha);
                 dst[channel] = ((sum + 1 + (sum >> 8)) >> 8) as u8;

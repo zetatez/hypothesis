@@ -178,15 +178,16 @@ neither table is repeated here.
 
 The kitty graphics protocol is implemented for images and placements.
 Supported control keys: `a`, `f`, `t`, `s`, `v`, `c`, `r`, `q`, `m`, `p`,
-`x`, `y`, `w`, `h`, `X`, `Y`, `z`, `C` and `d`. Payloads are chunked with
+`x`, `y`, `w`, `h`, `X`, `Y`, `z`, `C`, `U` and `d`. Payloads are chunked with
 `m=1` (a chunk may split a Base64 quartet), PNG is accepted as `f=100`, and
-raw pixels as `f=24`/`f=32`.
+raw pixels as `f=24`/`f=32`. `U=1` virtual placements and their `U+10EEEE`
+Unicode placeholder cells are rendered, including diacritic runs that omit
+repeated row/column/id bytes.
 
 Deliberate limits, all enforced before allocation:
 
 - `o=z` compression and `t=s` shared memory are parsed and answer `ENOTSUP`
-  instead of claiming support; animation and Unicode placeholders do too.
-- Unicode placeholder placements (`U=1`) are not implemented.
+  instead of claiming support; animation does too.
 - One upload is capped at 64 MiB and resident decoded images at 256 MiB, with
   512 images and 1024 placements; an image edge is capped at 16384 px and its
   area at 67108864 px.

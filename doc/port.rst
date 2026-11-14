@@ -1090,18 +1090,23 @@ non-support is a conformant terminal state.
 --------------------------
 
 The Kitty graphics protocol *is* implemented (``src/terminal/kitty_gfx.rs``),
-ported from the user's ``suckless-st`` fork (``kittygfx.c``) but three of its
-parts are not, each for a stated reason.
+ported from the user's ``suckless-st`` fork (``kittygfx.c``), with two of its
+parts deliberately left out, each for a stated reason.
 
 Unicode placeholders (``U=1``)
-   The fork records a placement per cell: an ``ATTR_IMAGE`` glyph attribute plus
-   a packed ``img`` word in every ``U+10EEEE`` cell, which the line redraw then
-   composites. Hypothesis's ``Cell`` holds only ``wc`` and ``attrs``, so a placeholder
-   has nowhere to live. Supporting it means widening every cell (a hot struct
-   copied per write and per scroll) or adding a side table keyed by coordinate
-   that scroll, erase, resize and alt-screen would each have to maintain. A
-   direct placement (``a=T`` with ``c``/``r``) covers what interactive clients
-   draw; placeholders are left out rather than half-implemented.
+   Implemented differently from the fork. The fork records a placement per
+   cell: an ``ATTR_IMAGE`` glyph attribute plus a packed ``img`` word in every
+   ``U+10EEEE`` cell, which the line redraw then composites. Hypothesis's
+   ``Cell`` holds only ``wc`` and ``attrs``, so instead ``Gfx`` keeps the
+   virtual placements separately and ``Gfx::draw`` scans the visible grid for
+   ``U+10EEEE`` cells each frame, reconstructing the per-cell image coordinates
+   from the composed cluster's diacritics with kitty's run-inference rules. No
+   cell is widened and no side table has to be maintained across scroll, erase,
+   resize and alt-screen switches: the image is tied to the text it sits on and
+   follows it for free. The renderer suppresses the font's ``.notdef`` glyph in
+   those cells so a transparent image shows the cell background, not a tofu box.
+   Placeholders are removed only by the protocol's image-targeted deletes
+   (``d=i``/``I``/``n``/``N`` and the id range of ``r``/``R``).
 
 ``o=z`` compression (``i=32``)
    Raw ``f=24``/``f=32`` payloads are taken uncompressed. The fork inflates with
@@ -1128,9 +1133,10 @@ did not, in particular:
 - ``p=0`` place-only uploads still create a placement for every requested
   multiplicity; chunk continuations reply once, under the originating chunk's
   identity.
-- ``o``/``S``/``O``/``U`` (compression, size, offset, placeholder) are parsed,
-  so an unsupported value answers ``ENOTSUP`` instead of being silently
-  ignored; ``I``+``i`` in one command is ``EINVAL``.
+- ``o``/``S``/``O``/``U`` (compression, size, offset, placeholder) are parsed.
+  An unsupported compression/offset/size value answers ``ENOTSUP`` instead of
+  being silently ignored; ``U=1`` creates a virtual placement. ``I``+``i`` in one
+  command is ``EINVAL``.
 - Deletes apply across both screens as the spec's ``d`` values describe,
   ``t=t`` removes the temp file, an unreadable ``t=f`` answers ``EBADF``, and a
   path is refused if it names a device or FIFO.

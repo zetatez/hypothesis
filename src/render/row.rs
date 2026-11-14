@@ -9,7 +9,9 @@ use super::{
 use crate::font::{CellMetrics, Font, Glyph, GlyphView};
 use crate::region::BoxI;
 use crate::render::workers::RowJob;
-use crate::terminal::{CELL_SPACER, Composed, Coord, CursorStyle, Terminal, UnderlineStyle};
+use crate::terminal::{
+    CELL_SPACER, Composed, Coord, CursorStyle, Terminal, UnderlineStyle, is_placeholder,
+};
 
 /// Render the grid into `buf` (`width * height * 4` bytes). `blink_on` is the
 /// current phase of the text-blink timer; on the off-phase (`false`) a blinking
@@ -374,7 +376,12 @@ pub(super) fn paint_row(
         // which holds the entry (and so the glyphs it hands out) for as long as
         // the cell paints. fcft hands foot a bare pointer instead, valid for the
         // life of the `fcft_font`.
-        let (cell_cols, glyphs): (i32, &[Glyph]) = if cell.wc == 0 || cell.wc >= CELL_SPACER {
+        let (cell_cols, glyphs): (i32, &[Glyph]) = if is_placeholder(cell.wc, composed) {
+            // A kitty Unicode placeholder is not text: its cell is painted by
+            // the graphics layer, and drawing the font's .notdef box here would
+            // show through wherever the image is transparent.
+            (1, &[])
+        } else if cell.wc == 0 || cell.wc >= CELL_SPACER {
             (1, &[])
         } else if let Some(entry) = font.custom_glyph(cell.wc) {
             // The box-drawing, block, braille and legacy-computing code points,

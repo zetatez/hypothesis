@@ -277,12 +277,13 @@ Terminal-emulation features foot supports, and whether Hypothesis implements the
        chunked uploads (``m=1``), direct and file transmission (``t=d``/``t=f``),
        ``a=t``/``a=T``/``a=p``, cell/pixel placement with ``c``/``r``/``X``/``Y``,
        source cropping (``x``/``y``/``w``/``h``), image numbers (``I``),
-       ``p=0`` place-only uploads, ``(z, image id)`` z-order and every ``a=d``
-       delete variant. Placements follow scrolling, ED 2, alt-screen switches and
-       RIS.
-       **Not implemented**: Unicode placeholders (``U=1``), ``o=z`` compression and
-       shared-memory transmission -- those two queries answer ``ENOTSUP`` rather
-       than claiming support (``doc/port.rst``: ``kitty-graphics-partial``).
+       ``p=0`` place-only uploads, ``U=1`` virtual placements with
+       ``U+10EEEE`` Unicode placeholders, ``(z, image id)`` z-order and every
+       ``a=d`` delete variant. Placements follow scrolling, ED 2, alt-screen
+       switches and RIS.
+       **Not implemented**: ``o=z`` compression and shared-memory transmission
+       -- those two queries answer ``ENOTSUP`` rather than claiming support
+       (``doc/port.rst``: ``kitty-graphics-partial``).
    * - Desktop notifications
      - |tick|
      - |tick|

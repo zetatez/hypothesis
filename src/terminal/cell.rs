@@ -281,6 +281,12 @@ pub struct RowRange<T> {
 pub const CELL_COMB_CHARS_LO: u32 = 0x0020_0000;
 pub const CELL_COMB_CHARS_HI: u32 = CELL_COMB_CHARS_LO + 0x3fff_ffff;
 
+/// The Unicode placeholder character of the kitty graphics protocol: a cell
+/// holding it (plus diacritics naming the image and position) is replaced by a
+/// slice of an image placed with `U=1`. A Private Use code point no font maps,
+/// so it must not be drawn as text.
+pub const IMAGE_PLACEHOLDER_CHAR: u32 = 0x10_EEEE;
+
 /// The most columns one cell spans: an OSC-66 forced width, capped at 7 as foot
 /// caps it (`kitty_text_size`). A character on its own spans one or two.
 pub const MAX_CELL_COLS: u32 = 7;

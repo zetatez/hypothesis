@@ -533,6 +533,191 @@ fn scaled_cache_budget_skips_oversized_resample() {
     assert_eq!(frame, vec![0u8; 40 * 12 * 4]);
 }
 
+// --- Unicode placeholders (U=1) -----------------------------------------
+
+/// A raw RGBA upload that also creates a virtual (`U=1`) placement.
+fn virtual_upload(id: u32, pixels: &[u8], w: u32, h: u32, cols: u32, rows: u32) -> Vec<u8> {
+    let mut payload = format!("Ga=T,f=32,s={w},v={h},i={id},U=1,c={cols},r={rows};").into_bytes();
+    payload.extend_from_slice(&base64::encode(pixels));
+    payload
+}
+
+/// One placeholder cell naming `row`/`col` (0-based) and the image id's lower
+/// 24 bits through the foreground colour.
+fn placeholder(row: u32, col: u32, high: u32) -> String {
+    let d = |n: u32| char::from_u32(ROWCOLUMN_DIACRITICS[n as usize]).unwrap();
+    format!(
+        "{}{}{}{}",
+        char::from_u32(IMAGE_PLACEHOLDER_CHAR).unwrap(),
+        d(row),
+        d(col),
+        d(high)
+    )
+}
+
+#[test]
+fn unicode_placeholder_query_answers_ok() {
+    // `U=1` is now implemented, so the capability query must not claim
+    // `ENOTSUP`; a client that reads that would fall back to tofu cells.
+    let mut term = term();
+    apc(&mut term, b"Ga=q,i=1,U=1");
+    assert_eq!(term.reply, b"\x1b_Gi=1;OK\x1b\\");
+}
+
+#[test]
+fn unicode_placeholder_transmit_creates_only_a_virtual_placement() {
+    let mut term = term();
+    let pixels: Vec<u8> = std::iter::repeat_n([1u8, 2, 3, 255], 10 * 6)
+        .flatten()
+        .collect();
+    term.cursor_to(1, 2);
+    apc(&mut term, &virtual_upload(5, &pixels, 10, 6, 1, 1));
+    assert!(term.gfx.placements.is_empty(), "it is not a real placement");
+    assert_eq!(term.gfx.virtuals.len(), 1);
+    assert_eq!(term.grid.cursor.point, Coord { col: 2, row: 1 });
+    assert_eq!(term.reply, b"\x1b_Gi=5;OK\x1b\\");
+}
+
+#[test]
+fn placeholder_cell_draws_its_image() {
+    let mut term = term();
+    let pixels: Vec<u8> = std::iter::repeat_n([0u8, 0, 255, 255], 10 * 6)
+        .flatten()
+        .collect();
+    apc(&mut term, &virtual_upload(1, &pixels, 10, 6, 1, 1));
+    term.cursor_to(0, 0);
+    // Image id 1 is foreground colour (0, 0, 1) in 24-bit mode.
+    let text = format!("\x1b[38:2:0:0:1m{}", placeholder(0, 0, 0));
+    term.feed(text.as_bytes());
+    let mut frame = vec![0u8; 20 * 12 * 4];
+    term.draw_graphics(&mut frame, 20, 12, 0, 0);
+    assert_eq!(&frame[..4], &[255, 0, 0, 255], "ARGB8888 is [B, G, R, A]");
+}
+
+#[test]
+fn placeholder_row_column_diacritics_select_image_cells() {
+    let mut term = term();
+    // A 20x12 image in four 10x6 quadrants: red, green / blue, yellow.
+    let mut pixels = Vec::with_capacity(20 * 12 * 4);
+    for y in 0..12 {
+        for x in 0..20 {
+            let px = match (x < 10, y < 6) {
+                (true, true) => [255, 0, 0, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, false) => [255, 255, 0, 255],
+            };
+            pixels.extend_from_slice(&px);
+        }
+    }
+    apc(&mut term, &virtual_upload(7, &pixels, 20, 12, 2, 2));
+    term.cursor_to(0, 0);
+    let text = format!(
+        "\x1b[38:2:0:0:7m{}{}\r\n{}{}",
+        placeholder(0, 0, 0),
+        placeholder(0, 1, 0),
+        placeholder(1, 0, 0),
+        placeholder(1, 1, 0),
+    );
+    term.feed(text.as_bytes());
+    let mut frame = vec![0u8; 20 * 12 * 4];
+    term.draw_graphics(&mut frame, 20, 12, 0, 0);
+    let at = |x: usize, y: usize| {
+        let i = (y * 20 + x) * 4;
+        &frame[i..i + 4]
+    };
+    assert_eq!(at(0, 0), &[0, 0, 255, 255], "top-left is red");
+    assert_eq!(at(10, 0), &[0, 255, 0, 255], "top-right is green");
+    assert_eq!(at(0, 6), &[255, 0, 0, 255], "bottom-left is blue");
+    assert_eq!(at(10, 6), &[0, 255, 255, 255], "bottom-right is yellow");
+}
+
+#[test]
+fn placeholder_run_infers_missing_column_diacritics() {
+    let mut term = term();
+    let mut pixels = Vec::with_capacity(20 * 12 * 4);
+    for _y in 0..12 {
+        for x in 0..20 {
+            let px = if x < 10 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 255, 0, 255]
+            };
+            pixels.extend_from_slice(&px);
+        }
+    }
+    apc(&mut term, &virtual_upload(8, &pixels, 20, 12, 2, 2));
+    term.cursor_to(0, 0);
+    let first = format!("\x1b[38:2:0:0:8m{}", placeholder(0, 0, 0));
+    let bare = char::from_u32(IMAGE_PLACEHOLDER_CHAR).unwrap();
+    let text = format!("{first}{bare}");
+    term.feed(text.as_bytes());
+    let mut frame = vec![0u8; 20 * 12 * 4];
+    term.draw_graphics(&mut frame, 20, 12, 0, 0);
+    assert_eq!(&frame[..4], &[0, 0, 255, 255], "first cell is red");
+    assert_eq!(&frame[40..44], &[0, 255, 0, 255], "second cell is green");
+}
+
+#[test]
+fn placeholder_high_byte_diacritic_completes_the_image_id() {
+    let mut term = term();
+    let pixels: Vec<u8> = std::iter::repeat_n([0u8, 0, 255, 255], 10 * 6)
+        .flatten()
+        .collect();
+    // id = 0x02_000001: low 24 bits in the foreground, 2 in the high-byte
+    // diacritic (value 3, index 2, U+030E).
+    let id = 0x0200_0001;
+    apc(&mut term, &virtual_upload(id, &pixels, 10, 6, 1, 1));
+    term.cursor_to(0, 0);
+    let text = format!("\x1b[38:2:0:0:1m{}", placeholder(0, 0, 2));
+    term.feed(text.as_bytes());
+    let mut frame = vec![0u8; 10 * 6 * 4];
+    term.draw_graphics(&mut frame, 10, 6, 0, 0);
+    assert_eq!(&frame[..4], &[255, 0, 0, 255]);
+}
+
+#[test]
+fn deleting_by_id_removes_the_virtual_placement() {
+    let mut term = term();
+    let pixels: Vec<u8> = std::iter::repeat_n([1u8, 2, 3, 255], 10 * 6)
+        .flatten()
+        .collect();
+    apc(&mut term, &virtual_upload(9, &pixels, 10, 6, 1, 1));
+    apc(&mut term, b"Ga=d,d=i,i=9");
+    assert!(term.gfx.virtuals.is_empty(), "d=i reaches virtuals");
+    apc(&mut term, b"Ga=d,d=I,i=9");
+    assert!(term.gfx.images.is_empty(), "uppercase frees the data too");
+}
+
+#[test]
+fn deleting_visible_placements_leaves_virtuals_alone() {
+    // `d=a` deletes placements by screen location; a virtual placement has
+    // none, and the protocol says only `i`/`I`/`r`/`R`/`n`/`N` reach them.
+    let mut term = term();
+    let pixels: Vec<u8> = std::iter::repeat_n([1u8, 2, 3, 255], 10 * 6)
+        .flatten()
+        .collect();
+    apc(&mut term, &virtual_upload(9, &pixels, 10, 6, 1, 1));
+    apc(&mut term, b"Ga=d,d=a");
+    assert_eq!(term.gfx.virtuals.len(), 1);
+}
+
+#[test]
+fn placeholder_cell_is_not_drawn_as_text() {
+    let term = term();
+    let mut composed_term = term;
+    composed_term.feed("\u{10EEEE}\u{0305}\u{0305}".as_bytes());
+    let wc = composed_term.grid.row(0).cells[0].wc;
+    assert!(
+        is_placeholder(wc, &composed_term.composed),
+        "the U+10EEEE cell must be recognised as an image placeholder"
+    );
+    assert!(is_placeholder(
+        IMAGE_PLACEHOLDER_CHAR,
+        &composed_term.composed
+    ));
+}
+
 // --- protocol compliance regressions ------------------------------------
 
 #[test]
@@ -640,9 +825,7 @@ fn unsupported_options_answer_enotsup() {
         (&b"Ga=q,i=31,o=z"[..], 31),
         (b"Ga=q,i=31,t=s", 31),
         (b"Ga=q,i=31,f=8", 31),
-        (b"Ga=q,i=31,U=1", 31),
         (b"Ga=T,f=32,s=1,v=1,i=1,o=z;AAAA", 1),
-        (b"Ga=T,f=32,s=1,v=1,i=1,U=1;AAAA", 1),
         (b"Ga=t,f=24,s=1,v=1,i=7,t=s;AAAA", 7),
     ] {
         term.reply.clear();
